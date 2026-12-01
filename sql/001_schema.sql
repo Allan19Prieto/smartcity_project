@@ -149,6 +149,52 @@ JOIN ubicaciones u ON u.id_ubicacion = s.id_ubicacion
 LEFT JOIN lecturas_limpias l ON l.id_sensor = s.id_sensor
 GROUP BY s.id_sensor, s.codigo_sensor, u.nombre_zona;
 
+CREATE OR REPLACE VIEW vw_resumen_operativo_zonas AS
+WITH metricas_zona AS (
+    SELECT
+        u.id_ubicacion,
+        c.nombre AS ciudad,
+        u.codigo_zona,
+        u.nombre_zona,
+        u.distrito,
+        COUNT(DISTINCT s.id_sensor) AS total_sensores,
+        COUNT(DISTINCT s.id_sensor) FILTER (WHERE s.estado_administrativo = 'activo') AS sensores_activos,
+        COUNT(DISTINCT s.id_sensor) FILTER (WHERE s.estado_administrativo = 'inactivo') AS sensores_inactivos,
+        COUNT(DISTINCT s.id_organismo) AS organismos_presentes,
+        COUNT(DISTINCT l.id_lectura) AS total_lecturas,
+        COUNT(m.id_variable) AS total_mediciones,
+        ROUND(AVG(m.valor)::numeric, 2) AS promedio_general_valores,
+        MAX(l.fecha_medicion) AS ultima_actividad
+    FROM ubicaciones u
+    JOIN ciudades c ON c.id_ciudad = u.id_ciudad
+    LEFT JOIN sensores s ON s.id_ubicacion = u.id_ubicacion
+    LEFT JOIN lecturas_limpias l ON l.id_sensor = s.id_sensor
+    LEFT JOIN mediciones_limpias m ON m.id_lectura = l.id_lectura
+    GROUP BY u.id_ubicacion, c.nombre, u.codigo_zona, u.nombre_zona, u.distrito
+)
+SELECT
+    id_ubicacion,
+    ciudad,
+    codigo_zona,
+    nombre_zona,
+    distrito,
+    total_sensores,
+    sensores_activos,
+    sensores_inactivos,
+    organismos_presentes,
+    total_lecturas,
+    total_mediciones,
+    COALESCE(promedio_general_valores, 0) AS promedio_general_valores,
+    ultima_actividad,
+    DENSE_RANK() OVER (ORDER BY total_lecturas DESC, sensores_activos DESC) AS ranking_actividad,
+    CASE
+        WHEN total_lecturas = 0 THEN 'Sin actividad'
+        WHEN sensores_activos = 0 THEN 'Sin sensores activos'
+        WHEN total_lecturas < 1000 THEN 'Baja densidad'
+        ELSE 'Alta densidad'
+    END AS estado_operativo
+FROM metricas_zona;
+
 CREATE OR REPLACE FUNCTION fn_sensores_por_tipo(p_id_tipo_sensor BIGINT)
 RETURNS TABLE (id_sensor BIGINT, codigo_sensor TEXT, nombre TEXT, estado_administrativo TEXT)
 LANGUAGE SQL AS $$

@@ -42,14 +42,11 @@ WHERE fecha_instalacion IS NOT NULL
 GROUP BY EXTRACT(YEAR FROM fecha_instalacion)
 ORDER BY anio;
 
--- 7. Sensores sin actividad registrada
+-- 7. Sensores sin actividad registrada (LEFT JOIN para complejidad O(n))
 SELECT s.id_sensor, s.codigo_sensor
 FROM sensores s
-WHERE NOT EXISTS (
-    SELECT 1
-    FROM lecturas_limpias l
-    WHERE l.id_sensor = s.id_sensor
-)
+LEFT JOIN lecturas_limpias l ON l.id_sensor = s.id_sensor
+WHERE l.id_lectura IS NULL
 ORDER BY s.id_sensor;
 
 -- 8. Ranking de zonas monitoreadas (CTE y función de ventana)
@@ -65,11 +62,19 @@ SELECT nombre_zona, lecturas,
 FROM conteo
 ORDER BY ranking, nombre_zona;
 
--- 9. Última lectura por sensor (vista)
+-- 9a. Última lectura por sensor (vista simple)
 SELECT *
 FROM vw_ultima_lectura_sensor
 ORDER BY cantidad_lecturas DESC
 FETCH FIRST 20 ROWS ONLY;
+
+-- 9b. Resumen operativo y ranking por zona (vista compleja con CTE, agregaciones y ventana)
+SELECT codigo_zona, nombre_zona, distrito, total_sensores, sensores_activos,
+       total_lecturas, total_mediciones, ranking_actividad, estado_operativo
+FROM vw_resumen_operativo_zonas
+WHERE total_sensores > 0
+ORDER BY ranking_actividad, nombre_zona
+FETCH FIRST 15 ROWS ONLY;
 
 -- 10. Sensores de un tipo (función)
 SELECT *
