@@ -1,7 +1,14 @@
-"""Importación validada de parking y estadísticas anuales; no inventa rutas."""
+"""Paso opcional: importa los históricos de parking.csv y trafico.csv; no inventa rutas.
+
+Es independiente de la población inicial. Además de las lecturas, registra las
+entidades propias de cada archivo (fuente, ciudades, zonas, sensores lógicos).
+Requiere haber ejecutado antes: python poblacion_inicial.py
+"""
+import argparse
 import csv
 import hashlib
 import json
+import os
 from datetime import datetime, timezone
 from decimal import Decimal, DecimalException, InvalidOperation
 from pathlib import Path
@@ -11,6 +18,8 @@ from bson.decimal128 import Decimal128
 from bson.int64 import Int64
 from psycopg2.extras import execute_values
 from pymongo import ReplaceOne
+
+from conexion import ejecutar_script, exigir_colecciones, exigir_semilla, sesion, sincronizar_lecturas
 
 PARKING = ['SystemCodeNumber', 'Capacity', 'Occupancy', 'LastUpdated']
 TRAFFIC = ['City', 'Year', 'Average_Daily_Traffic_Counts', 'Peak_Hourly_Traffic_Volume',
@@ -220,3 +229,26 @@ def load_csv(conn, database, rows, parking_timezone='UTC'):
                     docs.append(doc)
         database.lecturas.bulk_write([ReplaceOne({'_id': d['_id']}, d, upsert=True) for d in docs], ordered=False)
         print(f'  CSV: {min(start + 1000, len(rows)):,}/{len(rows):,} registros procesados.', flush=True)
+
+
+def main(args):
+    # Validar los archivos antes de conectarse o escribir.
+    rows = parse_files(args.dataset_dir, args.parking_timezone)
+    for filename in ('parking.csv', 'trafico.csv'):
+        n = sum(r['file'] == filename for r in rows)
+        if not n:
+            raise ValueError(f'{filename}: no contiene registros')
+        print(f'  {filename}: {n:,} registros únicos válidos.', flush=True)
+    with sesion() as (pg, db):
+        exigir_semilla(pg)
+        exigir_colecciones(db)
+        sincronizar_lecturas(pg)
+        load_csv(pg, db, rows, args.parking_timezone)
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--dataset-dir', type=Path, default=Path(__file__).resolve().parent / 'dataset')
+    parser.add_argument('--parking-timezone', default=os.getenv('PARKING_TIMEZONE', 'UTC'), help='Zona IANA asumida para LastUpdated; predeterminada UTC')
+    options = parser.parse_args()
+    raise SystemExit(ejecutar_script(lambda: main(options)))

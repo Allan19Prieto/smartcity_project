@@ -6,3 +6,5 @@
 *.md text eol=lf
 *.yml text eol=lf
 *.json text eol=lf
+# cmd.exe necesita CRLF para encontrar las etiquetas de los .bat
+*.bat text eol=crlf

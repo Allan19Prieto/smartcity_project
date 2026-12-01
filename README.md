@@ -152,7 +152,23 @@ python demos/mini_demo.py
 
 ### Sprint 1: PostgreSQL y MongoDB
 
-Desde una terminal del Dev Container, ejecutar: `python sprint1.py`. La primera ejecución crea el esquema y carga los datos sintéticos requeridos. Para volver a ejecutar las consultas sin repetir la carga, usar: `python sprint1.py --skip-load`.
+La población inicial y la generación de datos son pasos separados.
+
+**Opción rápida (Windows):** con Docker Desktop encendido, abrir con doble clic `scripts/ejecutar_sprint1.bat`. El menú permite ejecutar todo en orden o cada paso por separado, sin escribir los comandos. La opción 8 borra los datos de PostgreSQL y MongoDB para empezar de cero, y pide escribir `BORRAR` para confirmar.
+
+**Opción manual:** ejecutar en este orden desde una terminal del Dev Container:
+
+| Paso | Comando | Qué hace |
+| :--- | :--- | :--- |
+| 1 | `python poblacion_inicial.py` | Crea el esquema e inserta **solo los datos semilla (maestros)**: categorías, tipos de sensor, variables, zonas, sensores, etc. No genera lecturas ni mediciones. |
+| 2 | `python carga_sintetica.py` | Simula el sistema en uso: lee los datos semilla y genera lecturas, mediciones, eventos, alertas e incidentes. |
+| 3 | `python carga_csv.py` | Opcional: importa los históricos de `dataset/` y registra sus propias fuentes, zonas y sensores. |
+| 4 | `python sprint1.py` | Ejecuta las consultas y compara los conteos. **No carga datos.** |
+
+* Los datos semilla están en `sql/002_datos_semilla.sql`. También se puede ejecutar desde pgAdmin, después de `sql/001_schema.sql`.
+* La cantidad predeterminada del paso 2 genera unos **700 MB de documentos en MongoDB**, sin comprimir ni contar índices. Para una prueba rápida: `python carga_sintetica.py --cantidad 5000`.
+* `--cantidad` es el total deseado, no un incremento. Los pasos se pueden repetir sin duplicar datos. Usar una cantidad menor no borra las lecturas existentes.
+* Si se agregan o cambian sensores que participan en la simulación, el generador puede detenerse para no dejar datos distintos en PostgreSQL y MongoDB. En ese caso, los datos se deben generar en bases vacías.
 
 ### Sprint 2: Data Lake, Apache Spark y Panel Centralizado (Streamlit)
 
