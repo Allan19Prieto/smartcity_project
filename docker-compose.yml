@@ -73,6 +73,21 @@ services:
       - .:/workspace
     command: /opt/spark/bin/spark-class org.apache.spark.deploy.master.Master
 
+  spark-worker:
+    image: apache/spark:3.5.1
+    restart: always
+    depends_on:
+      - spark-master
+    environment:
+      - SPARK_WORKER_CORES=2
+      - SPARK_WORKER_MEMORY=2G
+      - SPARK_WORKER_WEBUI_PORT=8081
+    ports:
+      - "8082:8081"
+    volumes:
+      - .:/workspace
+    command: /opt/spark/bin/spark-class org.apache.spark.deploy.worker.Worker spark://spark-master:7077
+
   # --- INTERFACES GRÁFICAS WEB ---
 
   # Interfaz gráfica para PostgreSQL (pgAdmin)
