@@ -170,20 +170,40 @@ La población inicial y la generación de datos son pasos separados.
 * `--cantidad` es el total deseado, no un incremento. Los pasos se pueden repetir sin duplicar datos. Usar una cantidad menor no borra las lecturas existentes.
 * Si se agregan o cambian sensores que participan en la simulación, el generador puede detenerse para no dejar datos distintos en PostgreSQL y MongoDB. En ese caso, los datos se deben generar en bases vacías.
 
-### Sprint 2: Data Lake, Apache Spark y Panel Centralizado (Streamlit)
+### Sprint 2: Data Lake (HDFS), Apache Spark y Panel Centralizado (Streamlit)
 
-Para iniciar la interfaz centralizada de monitoreo urbano correspondiente a la **Etapa 7**, ejecutar desde una terminal de PowerShell en la carpeta raíz del proyecto:
+Para ejecutar **todo el flujo desde cero con un solo comando** (esquema + datos semilla + CSVs + carga sintética + ingesta a HDFS + ETL Spark + 10 análisis Spark + reporte de tamaño en MB/GB):
+```bash
+python ejecutar_todo.py
+```
+
+Si deseas correr los pasos de Big Data por separado (después del Sprint 1):
+```bash
+# 1. Subir datos históricos (PostgreSQL, MongoDB y CSVs) a HDFS
+python hadoop/exportar_e_ingestar_hdfs.py
+
+# 2. Limpieza distribuida en Spark -> Parquet en HDFS (/historico_smartcity/depurado/)
+python spark/etl_depurado.py
+
+# 3. 10 análisis Spark + Parquet + Benchmark real
+python spark/analitica_spark.py
+
+# 4. Ver tamaño total de datos en MB / GB por motor
+python scripts/tamano_datos.py
+```
+
+Para iniciar la interfaz centralizada de monitoreo urbano desde PowerShell en la raíz del proyecto:
 ```powershell
 docker compose exec app streamlit run dashboard/app.py --server.address=0.0.0.0 --server.port=8501
 ```
 Acceso desde el navegador web:  
-👉 **[http://localhost:8501](http://localhost:8501)**
+👉 **[http://localhost:8501](http://localhost:8501)** *(Spark Worker UI disponible también en [http://localhost:8082](http://localhost:8082))*
 
 La plataforma unifica de manera interactiva:
-* **PostgreSQL:** Catálogos normalizados bajo 3NF y ejecución de las tres consultas de negocio obligatorias.
-* **MongoDB:** Visualización de telemetría IoT semiestructurada, registro de alertas y demostración interactiva de operaciones CRUD (`insertOne`, `find`, `updateOne`, `deleteOne`).
-* **Apache Spark:** Presentación analítica de los diez indicadores urbanos obligatorios con linaje técnico demostrable (`[SPARK LINEAGE]`) a partir de archivos binarios Apache Parquet (`/data_lake/analitica_spark/`).
-* **Hadoop HDFS:** Explorador de directorios del Data Lake distribuido (`/historico_smartcity/`) y trazabilidad del ciclo de vida del dato.
+* **PostgreSQL:** Catálogos normalizados bajo 3NF (zonas reales de Costa Rica e instituciones como MOPT, COSEVI, MINAE) y consultas SQL avanzadas (CTEs, Window Functions, dos vistas y procedimientos).
+* **MongoDB:** Visualización de telemetría IoT semiestructurada, registro de alertas y sandbox interactivo CRUD (`insertOne`, `find`/`findOne`, `updateOne`, `deleteOne`).
+* **Apache Spark:** Presentación analítica de los diez indicadores urbanos obligatorios con linaje técnico demostrable (`[SPARK LINEAGE]`) a partir de archivos Apache Parquet reales (`data_lake/analitica_spark/`), más benchmark medido contra PostgreSQL.
+* **Hadoop HDFS:** Explorador recursivo del Data Lake distribuido (`/historico_smartcity/crudo/`, `/depurado/`, `/analitica/`), scripts `hdfs dfs` y job MapReduce en `hadoop/mapreduce/`.
 
 
 ## 8. Problemas Comunes y Soluciones

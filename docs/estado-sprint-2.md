@@ -25,14 +25,14 @@ El segundo sprint del proyecto escala la infraestructura desarrollada en el Spri
 
 | Etapa | Descripción Técnica | Criterio de Finalización | Estado |
 | :--- | :--- | :--- | :---: |
-| **1. Auditoría del Sprint 1** | Revisión de modelos, scripts de carga, consistencia de claves y consultas. | Lista de correcciones aplicada y diseño unificado. | En progreso |
-| **2. Contrato de Datos** | Definición de identificadores, formatos temporales UTC, unidades de medición y deduplicación. | Correspondencia semántica entre PostgreSQL, MongoDB y Spark. | En progreso |
-| **3. Histórico en HDFS** | Exportación masiva de observaciones y estructuración en `/historico_smartcity/crudo/`. | Archivos recuperables y factor de replicación 3x verificado. | Pendiente |
-| **4. Procesamiento Hadoop** | Implementación de consulta histórica mediante Hive o trabajo MapReduce. | Conteo histórico verificable por dispositivo/sensor. | Pendiente |
-| **5. Pipeline de Spark** | Ingesta distribuida, limpieza, filtrado de anomalías y generación de particiones Parquet. | Datasets depurados reproducibles en `/historico_smartcity/depurado/`. | Pendiente |
-| **6. Analítica Urbana** | Implementación de las diez consultas y análisis masivos obligatorios. | Pregunta analítica, cálculo formal, resultado e interpretación. | En integración |
-| **7. Publicación e Interfaz** | Desarrollo del panel centralizado con visualización diferenciada y linaje técnico. | **Consultas por tecnología y gráficos con procedencia Spark demostrable.** | **Completado** |
-| **8. Cierre de Entrega** | Medición de tiempos de respuesta, documentación formal y preparación de defensa. | Repositorio completo, manual de reproducción e informe final. | Pendiente |
+| **1. Auditoría del Sprint 1** | Corrección de consulta 7 (`LEFT JOIN`), segunda vista compleja (`vw_resumen_operativo_zonas`) y separación de población inicial. | Correcciones aplicadas en `sql/001_schema.sql`, `sql/consultas.sql` y `poblacion_inicial.py`. | **Completado** |
+| **2. Contrato de Datos** | Definición de identificadores, formatos temporales UTC, unidades de medición, nombres reales de Costa Rica y deduplicación. | Correspondencia semántica entre PostgreSQL, MongoDB, HDFS y Spark. | **Completado** |
+| **3. Histórico en HDFS** | Exportación masiva de PostgreSQL, MongoDB (`lecturas`, `eventos`, `incidentes`) y CSVs hacia `/historico_smartcity/crudo/`. | Archivos verificables por WebHDFS y CLI (`hadoop/exportar_e_ingestar_hdfs.py`, `operaciones_hdfs.sh`). | **Completado** |
+| **4. Procesamiento Hadoop** | Implementación de trabajo MapReduce (Hadoop Streaming en Python) sobre HDFS. | Conteo histórico por sensor, promedios por variable y actividad por zona/período (`hadoop/mapreduce/`). | **Completado** |
+| **5. Pipeline de Spark** | Ingesta distribuida (`spark/etl_depurado.py`), limpieza y generación de particiones Parquet sobre **1,300,742 registros**. | Datasets depurados reproducibles en `/historico_smartcity/depurado/`. | **Completado** |
+| **6. Analítica Urbana** | Implementación de los diez análisis obligatorios con Spark SQL, DataFrames y Window Functions (`spark/analitica_spark.py`). | 10 archivos `.parquet` reales en HDFS y `data_lake/analitica_spark/`. | **Completado** |
+| **7. Publicación e Interfaz** | Panel centralizado en Streamlit con mapa espacial de la GAM, medidor de tamaño MB/GB, CRUD Mongo y benchmark real. | **Consultas por tecnología, mapa y gráficos con procedencia Spark demostrable.** | **Completado** |
+| **8. Cierre de Entrega** | Medición real de tiempos PostgreSQL vs. Spark (`benchmark_resultados.json`), medidor de volumen (`1.17+ GB`) y documentación final. | Repositorio completo, script maestro `ejecutar_todo.py` e informe actualizado. | **Completado** |
 
 ---
 
