@@ -8,7 +8,7 @@ from services.db_service import get_mongo_telemetry, get_mongo_alerts, check_mon
 from config import MONGO_URI, MONGO_DB
 
 def render():
-    st.title("Módulo Documental (MongoDB - Telemetría IoT)")
+    st.header("Módulo Documental (MongoDB - Telemetría IoT)")
     st.markdown(
         """
         MongoDB almacena las observaciones semiestructuradas de los sensores urbanos,

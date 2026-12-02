@@ -5,7 +5,7 @@ import plotly.express as px
 from services.db_service import get_postgres_catalogs, execute_postgres_query
 
 def render():
-    st.title("Módulo Relacional (PostgreSQL - 3NF)")
+    st.header("Módulo Relacional (PostgreSQL - 3NF)")
     st.markdown(
         """
         PostgreSQL administra la información estructurada normalizada bajo **Tercera Forma Normal (3NF)**:
