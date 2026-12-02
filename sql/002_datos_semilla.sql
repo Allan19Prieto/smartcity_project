@@ -50,20 +50,43 @@ ON CONFLICT (id_ciudad) DO NOTHING;
 
 INSERT INTO ubicaciones
     (id_ubicacion, id_ciudad, codigo_zona, nombre_zona, distrito, latitud, longitud)
-SELECT i, 1,
-       'Z' || lpad(i::text, 2, '0'),
-       'Zona ' || lpad(i::text, 2, '0'),
-       'Distrito ' || ((i - 1) / 5 + 1),
-       9.93 + i / 1000.0,
-       -84.08 - i / 1000.0
-FROM generate_series(1, 20) AS i
-ON CONFLICT (id_ubicacion) DO NOTHING;
+VALUES
+    (1,  1, 'Z01', 'San José Centro',            'San José',    9.933300, -84.079000),
+    (2,  1, 'Z02', 'San Pedro (Montes de Oca)',  'San José',    9.936200, -84.051200),
+    (3,  1, 'Z03', 'Rohrmoser / Pavas',          'San José',    9.928400, -84.104500),
+    (4,  1, 'Z04', 'Barrio Escalante',           'San José',    9.941500, -84.063800),
+    (5,  1, 'Z05', 'Zapote / Curridabat',        'San José',    9.918900, -84.035400),
+    (6,  1, 'Z06', 'Escazú',                     'Oeste GAM',   9.939000, -84.142000),
+    (7,  1, 'Z07', 'Tibás',                      'Norte GAM',   9.956000, -84.116000),
+    (8,  1, 'Z08', 'Moravia',                    'Norte GAM',   9.961500, -84.078500),
+    (9,  1, 'Z09', 'Guadalupe (Goicoechea)',     'Este GAM',    9.948200, -84.022100),
+    (10, 1, 'Z10', 'Desamparados',               'Sur GAM',     9.904500, -84.067200),
+    (11, 1, 'Z11', 'Heredia Centro',             'Heredia',     9.998500, -84.116700),
+    (12, 1, 'Z12', 'Belén',                      'Heredia',     9.981000, -84.155000),
+    (13, 1, 'Z13', 'Alajuela Centro',            'Alajuela',   10.016200, -84.211600),
+    (14, 1, 'Z14', 'San Rafael de Alajuela',     'Alajuela',    9.969000, -84.198000),
+    (15, 1, 'Z15', 'Santa Ana',                  'Oeste GAM',   9.932500, -84.184000),
+    (16, 1, 'Z16', 'Cartago Centro',             'Cartago',     9.864400, -83.919400),
+    (17, 1, 'Z17', 'Tres Ríos (La Unión)',       'Cartago',     9.908500, -83.987500),
+    (18, 1, 'Z18', 'Aserrí',                     'Sur GAM',     9.882000, -84.041000),
+    (19, 1, 'Z19', 'Alajuelita',                 'Sur GAM',     9.914000, -84.132000),
+    (20, 1, 'Z20', 'Santo Domingo de Heredia',   'Heredia',     9.972000, -84.046000)
+ON CONFLICT (id_ubicacion) DO UPDATE SET
+    nombre_zona = EXCLUDED.nombre_zona,
+    distrito = EXCLUDED.distrito,
+    latitud = EXCLUDED.latitud,
+    longitud = EXCLUDED.longitud;
 
 -- 4. Organismos y usuarios
-INSERT INTO organismos_responsables (id_organismo, nombre, responsable)
-SELECT i, 'Organismo ' || i, NULL
-FROM generate_series(1, 5) AS i
-ON CONFLICT (id_organismo) DO NOTHING;
+INSERT INTO organismos_responsables (id_organismo, nombre, responsable) VALUES
+    (1, 'MOPT - Ingeniería de Tránsito',          'Dirección General de Tránsito'),
+    (2, 'COSEVI - Seguridad Vial',                'Departamento de Monitoreo Vial'),
+    (3, 'Municipalidad de San José',              'Gestión Urbana y Parqueos'),
+    (4, 'MINAE - Dirección de Gestión Ambiental', 'Red de Monitoreo Atmosférico'),
+    (5, 'ARESEP / Movilidad Metropolitana',       'Supervisión de Rutas y Transporte')
+ON CONFLICT (id_organismo) DO UPDATE SET
+    nombre = EXCLUDED.nombre,
+    responsable = EXCLUDED.responsable;
 
 INSERT INTO usuarios_sistema (id_usuario, nombre, correo) VALUES
     (1, 'Administrador del Sistema', 'admin@smartcity.cr'),
@@ -80,15 +103,51 @@ INSERT INTO fuentes_datos
 ON CONFLICT (id_fuente) DO NOTHING;
 
 -- 6. Infraestructura: estacionamientos (uno por zona), rutas y sensores
-INSERT INTO estacionamientos (id_estacionamiento, id_fuente, id_ubicacion, codigo_origen, nombre)
-SELECT i, 1, i, 'P' || lpad(i::text, 3, '0'), 'Estacionamiento ' || i
-FROM generate_series(1, 20) AS i
-ON CONFLICT (id_estacionamiento) DO NOTHING;
+INSERT INTO estacionamientos (id_estacionamiento, id_fuente, id_ubicacion, codigo_origen, nombre) VALUES
+    (1,  1, 1,  'P001', 'Parqueo Central Mercado'),
+    (2,  1, 2,  'P002', 'Parqueo Plaza del Sol / UCR'),
+    (3,  1, 3,  'P003', 'Parqueo Plaza Mayor Rohrmoser'),
+    (4,  1, 4,  'P004', 'Estacionamiento Barrio Escalante'),
+    (5,  1, 5,  'P005', 'Parqueo Multiplaza Curridabat'),
+    (6,  1, 6,  'P006', 'Estacionamiento Multiplaza Escazú'),
+    (7,  1, 7,  'P007', 'Parqueo Municipal Tibás'),
+    (8,  1, 8,  'P008', 'Parqueo Plaza Lincoln Moravia'),
+    (9,  1, 9,  'P009', 'Parqueo Centro Guadalupe'),
+    (10, 1, 10, 'P010', 'Parqueo Multicentro Desamparados'),
+    (11, 1, 11, 'P011', 'Parqueo Paseo de las Flores'),
+    (12, 1, 12, 'P012', 'Parqueo Zona Franca Belén'),
+    (13, 1, 13, 'P013', 'Parqueo City Mall Alajuela'),
+    (14, 1, 14, 'P014', 'Parqueo Parque Viva San Rafael'),
+    (15, 1, 15, 'P015', 'Parqueo Terrazas Lindora'),
+    (16, 1, 16, 'P016', 'Parqueo Paseo Metrópoli Cartago'),
+    (17, 1, 17, 'P017', 'Parqueo Terramall Tres Ríos'),
+    (18, 1, 18, 'P018', 'Parqueo Centro Aserrí'),
+    (19, 1, 19, 'P019', 'Parqueo Plaza Alajuelita'),
+    (20, 1, 20, 'P020', 'Parqueo Santo Domingo Centro')
+ON CONFLICT (id_estacionamiento) DO UPDATE SET nombre = EXCLUDED.nombre;
 
-INSERT INTO rutas (id_ruta, id_fuente, id_ciudad, codigo_origen, nombre)
-SELECT i, 1, 1, 'R' || lpad(i::text, 3, '0'), 'Ruta ' || i
-FROM generate_series(1, 20) AS i
-ON CONFLICT (id_ruta) DO NOTHING;
+INSERT INTO rutas (id_ruta, id_fuente, id_ciudad, codigo_origen, nombre) VALUES
+    (1,  1, 1, 'R001', 'Avenida Segunda'),
+    (2,  1, 1, 'R002', 'Paseo Colón'),
+    (3,  1, 1, 'R003', 'Autopista General Cañas (Ruta 1)'),
+    (4,  1, 1, 'R004', 'Circunvalación (Ruta 39)'),
+    (5,  1, 1, 'R005', 'Autopista Florencio del Castillo (Ruta 2)'),
+    (6,  1, 1, 'R006', 'Ruta 27 (Próspero Fernández)'),
+    (7,  1, 1, 'R007', 'Ruta 32 (Braulio Carrillo)'),
+    (8,  1, 1, 'R008', 'Radial Tibás - Santo Domingo'),
+    (9,  1, 1, 'R009', 'Calle Blancos - Guadalupe'),
+    (10, 1, 1, 'R010', 'Radial Desamparados'),
+    (11, 1, 1, 'R011', 'Radial Heredia - La Valencia'),
+    (12, 1, 1, 'R012', 'Radial Belén - Lindora'),
+    (13, 1, 1, 'R013', 'Radial Alajuela - Aeropuerto'),
+    (14, 1, 1, 'R014', 'Ruta 147 (Santa Ana - Belén)'),
+    (15, 1, 1, 'R015', 'Bulevar Rohrmoser'),
+    (16, 1, 1, 'R016', 'Avenida Central Cartago'),
+    (17, 1, 1, 'R017', 'Carretera Vieja a Tres Ríos'),
+    (18, 1, 1, 'R018', 'Ruta 209 (Aserrí - Desamparados)'),
+    (19, 1, 1, 'R019', 'Radial Alajuelita - Hatillo'),
+    (20, 1, 1, 'R020', 'Ruta 5 (Moravia - Heredia)')
+ON CONFLICT (id_ruta) DO UPDATE SET nombre = EXCLUDED.nombre;
 
 -- 100 sensores: 1-30 estacionamiento, 31-90 tráfico, 91-100 ambientales.
 -- Se reparten entre las 20 zonas y los 5 organismos.

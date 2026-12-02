@@ -116,18 +116,47 @@ def reading_rows(i: int, rng: random.Random, catalog: Catalogo):
     sensor = sensor_de(i, catalog)
     context = dict(sensor.contexto)
     dt = START + timedelta(minutes=i)
+    hour = dt.hour
+    zone_group = context["id_ubicacion"] % 5
     is_parking = sensor.clase == "parking"
     if is_parking:
         capacity = 100 + context["id_ubicacion"] * 5
         # Cada centésima fila genera una ocupación alta para respaldar los eventos.
-        occupancy = capacity if i % 100 == 0 else rng.randint(0, capacity)
+        if i % 100 == 0:
+            occupancy = capacity
+        else:
+            # Perfiles diferenciados por zona y horario para reflejar demanda real
+            if zone_group in (1, 2):      # Zonas céntricas / financieras (alta demanda)
+                base_min, base_max = (0.72, 0.96) if 7 <= hour <= 19 else (0.35, 0.62)
+            elif zone_group == 3:         # Zonas comerciales intermedias
+                base_min, base_max = (0.50, 0.78) if 8 <= hour <= 20 else (0.20, 0.45)
+            else:                         # Zonas periféricas / industriales (baja demanda)
+                base_min, base_max = (0.18, 0.46) if 7 <= hour <= 18 else (0.05, 0.25)
+            low = max(0, int(capacity * base_min))
+            high = min(capacity, max(low, int(capacity * base_max)))
+            occupancy = rng.randint(low, high)
         values = {"capacidad": capacity, "ocupacion": occupancy}
         raw = {"Capacity": capacity, "Occupancy": occupancy}
         child = (i, context["id_estacionamiento"])
     else:
-        # Cada centésima fila genera baja velocidad para respaldar alertas de tráfico.
-        speed = 10 if i % 100 == 0 else rng.randint(5, 120)
-        vehicles = rng.randint(1, 100)
+        # Perfiles realistas por hora pico y sector vial
+        is_peak = hour in (7, 8, 9, 17, 18, 19)
+        is_night = hour in (0, 1, 2, 3, 4, 5)
+        zone_traffic_factor = {1: 1.65, 2: 1.40, 3: 1.05, 4: 0.75, 0: 0.55}[zone_group]
+
+        if i % 100 == 0:
+            speed = 10
+            vehicles = int(120 * zone_traffic_factor)
+        elif is_peak:
+            speed = rng.randint(12, 34) if zone_group in (1, 2) else rng.randint(25, 52)
+            vehicles = int(rng.randint(75, 130) * zone_traffic_factor)
+        elif is_night:
+            speed = rng.randint(58, 98)
+            vehicles = max(3, int(rng.randint(5, 28) * zone_traffic_factor))
+        else:
+            speed = rng.randint(32, 72) if zone_group in (1, 2) else rng.randint(45, 85)
+            vehicles = int(rng.randint(30, 80) * zone_traffic_factor)
+
         context["id_nivel"] = catalog.niveles["alta" if speed < 25 else ("media" if speed < 55 else "baja")]
         values = {"velocidad_media": speed, "vehiculos": vehicles}
         raw = {"Average_Speed_kmh": speed, "Vehicle_Count": vehicles}

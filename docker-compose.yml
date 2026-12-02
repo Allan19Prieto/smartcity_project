@@ -39,6 +39,7 @@ services:
   # 3. Almacenamiento Distribuido (Hadoop HDFS)
   namenode:
     image: bde2020/hadoop-namenode:2.0.0-hadoop3.2.1-java8
+    hostname: namenode
     restart: always
     environment:
       - CLUSTER_NAME=smartcity_cluster
@@ -51,6 +52,7 @@ services:
 
   datanode:
     image: bde2020/hadoop-datanode:2.0.0-hadoop3.2.1-java8
+    hostname: datanode
     restart: always
     environment:
       - CLUSTER_NAME=smartcity_cluster
@@ -61,6 +63,7 @@ services:
   # 4. Procesamiento Distribuido (Apache Spark)
   spark-master:
     image: apache/spark:3.5.1
+    hostname: spark-master
     restart: always
     environment:
       - SPARK_MASTER_HOST=spark-master
@@ -75,6 +78,7 @@ services:
 
   spark-worker:
     image: apache/spark:3.5.1
+    hostname: spark-worker
     restart: always
     depends_on:
       - spark-master
