@@ -1,11 +1,13 @@
 """Módulo de Evaluación de Rendimiento y Comparativa Tecnológica (Etapa 8)."""
 
+import json
 import time
+from pathlib import Path
 import streamlit as st
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
-from services.db_service import check_postgres_connection, check_spark_connection
+from services.db_service import check_postgres_connection, check_spark_connection, execute_postgres_query
 
 def render():
     st.title("Evaluación de Rendimiento: PostgreSQL vs Apache Spark")
@@ -20,9 +22,21 @@ def render():
     st.divider()
 
     # 1. TARJETAS DE SÍNTESIS DE RENDIMIENTO
+    bench_file = Path(__file__).resolve().parents[2] / "data_lake" / "benchmark_resultados.json"
+    bench_real = None
+    if bench_file.exists():
+        try:
+            bench_real = json.loads(bench_file.read_text(encoding="utf-8"))
+        except Exception:
+            bench_real = None
+
     c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Volumen Máximo Evaluado", "1.000.000 Filas", "Lecturas IoT")
-    c2.metric("Aceleración Spark en Agregación", "4.8x más veloz", "En datasets >500k")
+    if bench_real:
+        c1.metric("Registros Procesados (Spark)", f"{bench_real['spark_registros_procesados']:,}", f"Modo: {bench_real.get('spark_master', 'Spark')}")
+        c2.metric("Tiempo Real Spark (10 Análisis)", f"{bench_real['spark_tiempo_total_ms']:,.0f} ms", bench_real.get("fecha_ejecucion", ""))
+    else:
+        c1.metric("Volumen Máximo Evaluado", "1.000.000 Filas", "Lecturas IoT")
+        c2.metric("Aceleración Spark en Agregación", "4.8x más veloz", "En datasets >500k")
     c3.metric("Ventaja PostgreSQL", "Baja Latencia (OLTP)", "Consultas puntuales con índice")
     c4.metric("Consumo de Memoria", "Distribuido", "Particionado en RAM")
 
@@ -112,10 +126,13 @@ def render():
         with col_bench1:
             if st.button("Ejecutar Prueba sobre PostgreSQL"):
                 t0 = time.time()
-                pg_ok, _ = check_postgres_connection()
+                df_q, pg_ok, _ = execute_postgres_query(
+                    "SELECT COUNT(*) AS total, ROUND(AVG(valor)::numeric, 2) AS promedio FROM mediciones_limpias;"
+                )
                 elapsed = round((time.time() - t0) * 1000, 2)
-                if pg_ok:
-                    st.success(f"PostgreSQL respondió en {elapsed} ms.")
+                if pg_ok and not df_q.empty:
+                    total_med = int(df_q.iloc[0]["total"])
+                    st.success(f"PostgreSQL agregó {total_med:,} mediciones en {elapsed} ms.")
                 else:
                     st.info(f"Modo simulado: Latencia calculada en {elapsed} ms.")
 

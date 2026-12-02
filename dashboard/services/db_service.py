@@ -258,3 +258,95 @@ def get_hdfs_files():
         except Exception:
             pass
     return pd.DataFrame(get_mock_hdfs_tree()), False
+
+
+def get_storage_volume_summary():
+    """Calcula el tamaño real en MB y GB en PostgreSQL, MongoDB, HDFS y disco local."""
+    from pathlib import Path
+    rows = []
+
+    # PostgreSQL
+    pg_bytes, pg_detalle, pg_estado = 0, "Sin conexión", "OFFLINE"
+    if check_postgres_connection()[0]:
+        try:
+            import psycopg2
+            conn = psycopg2.connect(host=PG_HOST, port=PG_PORT, dbname=PG_DB, user=PG_USER, password=PG_PASS, connect_timeout=2)
+            with conn.cursor() as cur:
+                cur.execute("SELECT pg_database_size(current_database());")
+                pg_bytes = int(cur.fetchone()[0] or 0)
+                cur.execute("SELECT COUNT(*) FROM lecturas_limpias;")
+                n_lec = cur.fetchone()[0] or 0
+            conn.close()
+            pg_estado, pg_detalle = "ONLINE", f"{n_lec:,} lecturas limpias"
+        except Exception:
+            pass
+    rows.append({"Motor": "PostgreSQL 15", "Estado": pg_estado, "MB": round(pg_bytes / (1024**2), 2), "GB": round(pg_bytes / (1024**3), 4), "Detalle": pg_detalle})
+
+    # MongoDB
+    mg_bytes, mg_detalle, mg_estado = 0, "Sin conexión", "OFFLINE"
+    if check_mongo_connection()[0]:
+        try:
+            from pymongo import MongoClient
+            client = MongoClient(MONGO_URI, serverSelectionTimeoutMS=1500)
+            db = client[MONGO_DB]
+            stats = db.command("dbStats")
+            mg_bytes = int(stats.get("dataSize", 0)) + int(stats.get("indexSize", 0))
+            docs = sum(db[c].estimated_document_count() for c in ("lecturas", "eventos", "alertas", "incidentes") if c in db.list_collection_names())
+            client.close()
+            mg_estado, mg_detalle = "ONLINE", f"{docs:,} documentos"
+        except Exception:
+            pass
+    rows.append({"Motor": "MongoDB 6.0", "Estado": mg_estado, "MB": round(mg_bytes / (1024**2), 2), "GB": round(mg_bytes / (1024**3), 4), "Detalle": mg_detalle})
+
+    # HDFS
+    hd_bytes, hd_detalle, hd_estado = 0, "Sin conexión", "OFFLINE"
+    if check_hdfs_connection()[0]:
+        try:
+            r = requests.get(f"{HDFS_URL}/historico_smartcity?op=GETCONTENTSUMMARY", timeout=2)
+            if r.status_code == 200:
+                cs = r.json().get("ContentSummary", {})
+                hd_bytes = int(cs.get("length", 0))
+                hd_estado, hd_detalle = "ONLINE", f"{cs.get('fileCount', 0)} archivos en HDFS"
+        except Exception:
+            pass
+    rows.append({"Motor": "Hadoop HDFS", "Estado": hd_estado, "MB": round(hd_bytes / (1024**2), 2), "GB": round(hd_bytes / (1024**3), 4), "Detalle": hd_detalle})
+
+    # Local dataset + data_lake
+    root_dir = Path(__file__).resolve().parents[2]
+    local_bytes, local_files = 0, 0
+    for sub in ("dataset", "data_lake"):
+        p_sub = root_dir / sub
+        if p_sub.exists():
+            for f in p_sub.rglob("*"):
+                if f.is_file():
+                    local_bytes += f.stat().st_size
+                    local_files += 1
+    rows.append({"Motor": "Disco Local (CSV + Parquet)", "Estado": "DISPONIBLE", "MB": round(local_bytes / (1024**2), 2), "GB": round(local_bytes / (1024**3), 4), "Detalle": f"{local_files} archivos"})
+
+    df = pd.DataFrame(rows)
+    total_mb = round(float(df["MB"].sum()), 2)
+    total_gb = round(total_mb / 1024, 4)
+    return df, total_mb, total_gb
+
+
+def get_spatial_locations():
+    """Retorna coordenadas de las zonas monitoreadas desde PostgreSQL (o referencia de respaldo)."""
+    if check_postgres_connection()[0]:
+        df, ok, _ = execute_postgres_query("""
+            SELECT u.nombre_zona AS zona, u.distrito,
+                   u.latitud::float AS lat, u.longitud::float AS lon,
+                   COUNT(DISTINCT s.id_sensor) AS sensores
+            FROM ubicaciones u
+            LEFT JOIN sensores s ON s.id_ubicacion = u.id_ubicacion
+            WHERE u.latitud IS NOT NULL AND u.longitud IS NOT NULL
+            GROUP BY u.id_ubicacion, u.nombre_zona, u.distrito, u.latitud, u.longitud
+            ORDER BY u.id_ubicacion;
+        """)
+        if ok and not df.empty:
+            return df, True
+    # Coordenadas de respaldo equivalentes al seed de ubicaciones en San José
+    fallback = pd.DataFrame([
+        {"zona": f"Zona {i:02d}", "distrito": f"Distrito {(i-1)//5 + 1}", "lat": 9.93 + i/1000.0, "lon": -84.08 - i/1000.0, "sensores": 5}
+        for i in range(1, 21)
+    ])
+    return fallback, False

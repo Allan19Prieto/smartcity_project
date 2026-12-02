@@ -2,7 +2,7 @@
 
 import streamlit as st
 import streamlit.components.v1 as components
-from services.db_service import get_cluster_status
+from services.db_service import get_cluster_status, get_storage_volume_summary, get_spatial_locations
 
 def render_mermaid(diagram_code: str, height: int = 560):
     """Renderiza diagramas de arquitectura en Mermaid con soporte de subgrafos y tema profesional."""
@@ -90,13 +90,27 @@ def render():
 
     st.divider()
 
-    # 2. MÉTRICAS GLOBALES DEL SISTEMA
-    st.subheader("Indicadores Operativos Globales")
+    # 2. MÉTRICAS GLOBALES DEL SISTEMA Y VOLUMEN EN MB/GB
+    st.subheader("Indicadores Operativos y Volumen de Datos (MB / GB)")
+    df_vol, total_mb, total_gb = get_storage_volume_summary()
     kpi1, kpi2, kpi3, kpi4 = st.columns(4)
     kpi1.metric("Sensores Registrados", "100 Dispositivos", "Catálogo maestro PostgreSQL")
-    kpi2.metric("Volumen de Observaciones", "> 535.800 Registros", "PostgreSQL / MongoDB")
-    kpi3.metric("Zonas Monitoreadas", "5 Distritos", "Cobertura metropolitana")
+    kpi2.metric("Tamaño Total en Clúster", f"{total_mb:,.2f} MB", f"{total_gb:.4f} GB combinados")
+    kpi3.metric("Zonas Monitoreadas", "20 Zonas (4 Distritos)", "Cobertura metropolitana")
     kpi4.metric("Ocupación Media Global", "68.4%", "Red de estacionamientos")
+
+    with st.expander("Desglose de Tamaño por Motor (PostgreSQL, MongoDB, HDFS y Local)", expanded=False):
+        st.dataframe(df_vol, use_container_width=True, hide_index=True)
+        st.caption("Referencia del enunciado (pág. 7): Mínimo 100 MB (Aceptable) · Recomendado 500 MB–1 GB (Bueno) · Avanzado 1–5 GB (Excelente).")
+
+    st.divider()
+
+    # 2.5 MAPA ESPACIAL DE GEOLOCALIZACIÓN
+    st.subheader("Mapa Espacial de Zonas Monitoreadas")
+    df_geo, geo_live = get_spatial_locations()
+    origen_geo = "PostgreSQL 15 (tabla ubicaciones)" if geo_live else "Coordenadas de referencia (ubicaciones)"
+    st.caption(f"Origen de datos: `{origen_geo}`")
+    st.map(df_geo, latitude="lat", longitude="lon", size="sensores", use_container_width=True)
 
     st.divider()
 
