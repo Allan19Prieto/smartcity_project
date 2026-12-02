@@ -4,7 +4,7 @@ import streamlit as st
 from services.db_service import get_hdfs_files, check_hdfs_connection, get_storage_volume_summary, get_hdfs_replication
 
 def render():
-    st.title("Data Lake Distribuido (Hadoop HDFS)")
+    st.header("Data Lake Distribuido (Hadoop HDFS)")
     st.markdown(
         """
         **Hadoop Distributed File System (HDFS)** constituye el repositorio distribuido 

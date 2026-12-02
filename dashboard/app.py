@@ -24,55 +24,63 @@ st.set_page_config(
     initial_sidebar_state="expanded"
 )
 
-# Estilos visuales estructurados
-st.markdown("""
-<style>
-    .main .block-container {
-        padding-top: 1.5rem;
-        padding-bottom: 2rem;
-    }
-    .tech-badge {
-        display: inline-block;
-        padding: 4px 10px;
-        font-size: 0.85rem;
-        font-weight: 600;
-        border-radius: 6px;
-        margin-right: 5px;
-    }
-    .badge-pg { background-color: #E3F2FD; color: #1565C0; }
-    .badge-mg { background-color: #E8F8F5; color: #00897B; }
-    .badge-sp { background-color: #FBE9E7; color: #D84315; }
-    .badge-hd { background-color: #FFF8E1; color: #F57F17; }
-</style>
-""", unsafe_allow_html=True)
+# Tema visual: tarjetas, paleta y plantilla de gráficos
+from services.tema import aplicar_tema
+
+aplicar_tema()
 
 # Importar submódulos del sistema
 from modules import overview, postgres_module, mongo_module, spark_module, hdfs_module, benchmark_module
 from services.filtros import barra_filtros
 
+# Cada opción se dibuja solo cuando se elige: así un cambio de filtro no ejecuta las cinco secciones.
+TECNOLOGIAS = {
+    "PostgreSQL": postgres_module.render,
+    "MongoDB": mongo_module.render,
+    "Hadoop HDFS": hdfs_module.render,
+    "Apache Spark": spark_module.render,
+    "Rendimiento": benchmark_module.render,
+    "Arquitectura": overview.render_arquitectura,
+    "Ficha técnica": None,
+}
+
+
+def ficha_tecnica():
+    st.header("Ficha Técnica de la Entrega (Sprint 2)")
+    st.markdown(
+        """
+        ### Proyecto: SmartCity Analytics
+        * **Institución:** Instituto Tecnológico de Costa Rica (TEC)
+        * **Escuela:** Escuela de Ingeniería en Computadores
+        * **Curso:** CE-3101 Bases de Datos — II Semestre 2026
+        * **Equipo de Trabajo (RIC):**
+          * Rodrigo Arce Bastos (2024115582)
+          * Dylan Elizondo Picado (2023086320)
+          * Allan Rubén Prieto Badilla (2021032988)
+        * **Profesor:** Marco Rivera Meneses
+
+        ---
+
+        ### Justificación Técnica de la Etapa 7 (*Publicación e Interfaz*):
+        > *"Guardar resultados y conectarlos al panel. Consultas por tecnología y gráfico con procedencia Spark demostrable."*
+
+        La presente interfaz centralizada satisface dicho criterio a través de los siguientes componentes:
+        1. **Panel único:** estado de los motores, indicadores, gráficos, mapa y tabla de detalle en una sola pantalla, con filtros globales de fecha, zona y tipo de sensor.
+        2. **Consultas por tecnología:** se elige PostgreSQL, MongoDB, Hadoop HDFS o Apache Spark y se ejecutan sus consultas.
+        3. **Trazabilidad y Linaje:** cada gráfico indica la tecnología de la que provienen sus datos.
+        4. **Comprobación de Operaciones CRUD:** verificación de operaciones documentales en MongoDB (`insertOne`, `find`, `updateOne`, `deleteOne`).
+        5. **Tolerancia a Desconexión:** si un motor no responde, el panel lo indica en lugar de fallar.
+        """
+    )
+
+
 def main():
-    # Menú lateral de navegación
     with st.sidebar:
         st.title("SmartCity Analytics")
         st.caption("CE-3101 Bases de Datos | II Semestre 2026")
         st.markdown("**Equipo RIC** (Arce, Elizondo, Prieto)")
         st.divider()
-
-        modulo = st.radio(
-            "Navegación del Sistema:",
-            [
-                "Visión General de la Arquitectura",
-                "Módulo Relacional (PostgreSQL)",
-                "Módulo Documental (MongoDB)",
-                "Módulo Analítico Distribuido (Apache Spark)",
-                "Data Lake Distribuido (Hadoop HDFS)",
-                "Evaluación de Rendimiento (Benchmark)",
-                "Ficha Técnica de la Entrega"
-            ]
-        )
-
-        st.divider()
-        # Filtros globales: se conservan al cambiar de sección.
+        # Filtros globales del panel.
         filtros = barra_filtros()
 
         st.divider()
@@ -88,52 +96,18 @@ def main():
             unsafe_allow_html=True
         )
 
-    # Renderizado condicional según el módulo seleccionado
-    if modulo == "Visión General de la Arquitectura":
-        overview.render(filtros)
+    # 1. Panel principal: todo en una sola pantalla.
+    overview.render(filtros)
 
-    elif modulo == "Módulo Relacional (PostgreSQL)":
-        postgres_module.render()
+    # 2. Consultas obligatorias de cada tecnología, en la misma página.
+    st.divider()
+    st.header("Consultas por Tecnología")
+    st.caption("Elige una tecnología para ejecutar sus consultas obligatorias. Estas secciones tienen sus propios controles.")
+    eleccion = st.radio("Tecnología:", list(TECNOLOGIAS), horizontal=True, key="tecnologia",
+                        label_visibility="collapsed")
+    with st.container(border=True):
+        (TECNOLOGIAS[eleccion] or ficha_tecnica)()
 
-    elif modulo == "Módulo Documental (MongoDB)":
-        mongo_module.render()
-
-    elif modulo == "Módulo Analítico Distribuido (Apache Spark)":
-        spark_module.render()
-
-    elif modulo == "Data Lake Distribuido (Hadoop HDFS)":
-        hdfs_module.render()
-
-    elif modulo == "Evaluación de Rendimiento (Benchmark)":
-        benchmark_module.render()
-
-    elif modulo == "Ficha Técnica de la Entrega":
-        st.title("Ficha Técnica de la Entrega (Sprint 2)")
-        st.markdown(
-            """
-            ### Proyecto: SmartCity Analytics
-            * **Institución:** Instituto Tecnológico de Costa Rica (TEC)
-            * **Escuela:** Escuela de Ingeniería en Computadores
-            * **Curso:** CE-3101 Bases de Datos — II Semestre 2026
-            * **Equipo de Trabajo (RIC):**
-              * Rodrigo Arce Bastos (2024115582)
-              * Dylan Elizondo Picado (2023086320)
-              * Allan Rubén Prieto Badilla (2021032988)
-            * **Profesor:** Marco Rivera Meneses
-            
-            ---
-
-            ### Justificación Técnica de la Etapa 7 (*Publicación e Interfaz*):
-            > *"Guardar resultados y conectarlos al panel. Consultas por tecnología y gráfico con procedencia Spark demostrable."*
-            
-            La presente interfaz centralizada satisface dicho criterio a través de los siguientes componentes:
-            1. **Segmentación Tecnológica:** Vistas especializadas y desacopladas para PostgreSQL, MongoDB, Hadoop HDFS y Apache Spark.
-            2. **Consultas Analíticas y de Negocio:** Incorporación de las preguntas de negocio sobre el esquema relacional y los diez análisis distribuidos masivos.
-            3. **Trazabilidad y Linaje:** Inclusión de metadatos explícitos de procedencia técnica (`[SPARK LINEAGE]`) en cada agregación analítica.
-            4. **Comprobación de Operaciones CRUD:** Interfaz funcional para la verificación de operaciones de manipulación documental en MongoDB (`insertOne`, `find`, `updateOne`, `deleteOne`).
-            5. **Tolerancia a Desconexión:** Capacidad de operar tanto contra los servicios activos en contenedores Docker como mediante datasets representativos locales en caso de mantenimiento de la infraestructura.
-            """
-        )
 
 if __name__ == "__main__":
     main()

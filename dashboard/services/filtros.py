@@ -57,9 +57,12 @@ def barra_filtros() -> Optional[dict]:
         st.caption("Sin conexión a PostgreSQL: filtros no disponibles.")
         return None
 
+    # Por defecto, los últimos 30 días con datos: el panel carga rápido y las tasas reflejan
+    # la operación reciente. Todo el período (desde 2015 por los CSV) tarda varios segundos.
+    inicio_defecto = max(opciones["fecha_min"], opciones["fecha_max"] - timedelta(days=29))
     rango = st.date_input(
         "Rango de fechas (hora local):",
-        value=(opciones["fecha_min"], opciones["fecha_max"]),
+        value=(inicio_defecto, opciones["fecha_max"]),
         min_value=opciones["fecha_min"], max_value=opciones["fecha_max"],
         key="filtro_fechas",
     )
@@ -73,7 +76,7 @@ def barra_filtros() -> Optional[dict]:
                            placeholder="Todas las zonas", key="filtro_zonas")
     tipos = st.multiselect("Tipo de sensor:", options=list(opciones["tipos"]), format_func=opciones["tipos"].get,
                            placeholder="Todos los tipos", key="filtro_tipos")
-    st.caption("Aplican a los indicadores y al mapa de la Visión General.")
+    st.caption("Aplican a todo el panel principal. Por defecto se muestran los últimos 30 días con datos.")
     return {"ini": ini, "fin": fin, "zonas": tuple(sorted(zonas)), "tipos": tuple(sorted(tipos)),
             "etiquetas_zonas": [opciones["zonas"][z] for z in zonas],
             "etiquetas_tipos": [opciones["tipos"][t] for t in tipos]}
@@ -181,3 +184,99 @@ def _conteos_mongo(desde, hasta, zonas: tuple, tipos: tuple) -> dict:
         return resultado
     except Exception:
         return {"alertas": None, "incidentes": None}
+
+
+# ---------------------------------------------------------------------------
+# Datos de los gráficos y la tabla del panel principal (mismos filtros que los KPI)
+# ---------------------------------------------------------------------------
+
+VARIABLES_GRAFICO = {
+    "velocidad_media": "Velocidad media (km/h)",
+    "vehiculos": "Vehículos detectados",
+    "ocupacion": "Ocupación (plazas)",
+}
+
+
+def _parametros(ini: date, fin: date, zonas: tuple, tipos: tuple) -> dict:
+    desde, hasta = _limites(ini, fin)
+    return {"desde": desde, "hasta": hasta, "zonas": list(zonas), "tipos": list(tipos),
+            "todas_zonas": not zonas, "todos_tipos": not tipos, "tz": TZ_CIUDAD}
+
+
+_FILTRO = """l.fecha_medicion >= %(desde)s AND l.fecha_medicion < %(hasta)s
+             AND (%(todas_zonas)s OR s.id_ubicacion = ANY(%(zonas)s))
+             AND (%(todos_tipos)s OR s.id_tipo_sensor = ANY(%(tipos)s))"""
+
+
+@st.cache_data(ttl=120, show_spinner=False)
+def serie_temporal(ini: date, fin: date, zonas: tuple, tipos: tuple, variable: str) -> pd.DataFrame:
+    """Promedio diario (hora local) de una variable."""
+    p = {**_parametros(ini, fin, zonas, tipos), "variable": variable}
+    df, _, _ = execute_postgres_query(f"""
+        SELECT (l.fecha_medicion AT TIME ZONE %(tz)s)::date AS dia,
+               AVG(m.valor)::float AS promedio, COUNT(*) AS mediciones
+        FROM mediciones_limpias m
+        JOIN lecturas_limpias l ON l.id_lectura = m.id_lectura
+        JOIN sensores s ON s.id_sensor = l.id_sensor
+        JOIN variables_medicion v ON v.id_variable = m.id_variable
+        WHERE v.codigo_variable = %(variable)s AND {_FILTRO}
+        GROUP BY 1 ORDER BY 1;
+    """, p)
+    return df
+
+
+@st.cache_data(ttl=120, show_spinner=False)
+def comparativa_zonas(ini: date, fin: date, zonas: tuple, tipos: tuple, variable: str) -> pd.DataFrame:
+    """Promedio de una variable por zona (las 20 con más mediciones)."""
+    p = {**_parametros(ini, fin, zonas, tipos), "variable": variable}
+    df, _, _ = execute_postgres_query(f"""
+        SELECT u.nombre_zona AS zona, AVG(m.valor)::float AS promedio, COUNT(*) AS mediciones
+        FROM mediciones_limpias m
+        JOIN lecturas_limpias l ON l.id_lectura = m.id_lectura
+        JOIN sensores s ON s.id_sensor = l.id_sensor
+        JOIN ubicaciones u ON u.id_ubicacion = s.id_ubicacion
+        JOIN variables_medicion v ON v.id_variable = m.id_variable
+        WHERE v.codigo_variable = %(variable)s AND {_FILTRO}
+        GROUP BY u.nombre_zona
+        ORDER BY mediciones DESC
+        LIMIT 20;
+    """, p)
+    return df.sort_values("promedio", ascending=False) if not df.empty else df
+
+
+@st.cache_data(ttl=120, show_spinner=False)
+def lecturas_por_tipo(ini: date, fin: date, zonas: tuple, tipos: tuple) -> pd.DataFrame:
+    """Lecturas por tipo de sensor."""
+    df, _, _ = execute_postgres_query(f"""
+        SELECT t.nombre_tipo AS tipo, COUNT(*) AS lecturas
+        FROM lecturas_limpias l
+        JOIN sensores s ON s.id_sensor = l.id_sensor
+        JOIN tipos_sensor t ON t.id_tipo_sensor = s.id_tipo_sensor
+        WHERE {_FILTRO}
+        GROUP BY t.nombre_tipo ORDER BY lecturas DESC;
+    """, _parametros(ini, fin, zonas, tipos))
+    return df
+
+
+@st.cache_data(ttl=120, show_spinner=False)
+def tabla_detalle(ini: date, fin: date, zonas: tuple, tipos: tuple, limite: int = 1000) -> pd.DataFrame:
+    """Últimas lecturas con sus mediciones (para explorar con búsqueda)."""
+    p = {**_parametros(ini, fin, zonas, tipos), "limite": limite}
+    df, _, _ = execute_postgres_query(f"""
+        SELECT to_char(l.fecha_medicion AT TIME ZONE %(tz)s, 'YYYY-MM-DD HH24:MI') AS fecha_local,
+               s.codigo_sensor AS sensor, t.nombre_tipo AS tipo, u.nombre_zona AS zona,
+               f.nombre AS fuente, l.calidad,
+               (SELECT string_agg(v.codigo_variable || ' = ' || trim(to_char(m.valor, 'FM999999990.##')), ' · '
+                                  ORDER BY v.codigo_variable)
+                FROM mediciones_limpias m JOIN variables_medicion v ON v.id_variable = m.id_variable
+                WHERE m.id_lectura = l.id_lectura) AS mediciones
+        FROM lecturas_limpias l
+        JOIN sensores s ON s.id_sensor = l.id_sensor
+        JOIN tipos_sensor t ON t.id_tipo_sensor = s.id_tipo_sensor
+        JOIN ubicaciones u ON u.id_ubicacion = s.id_ubicacion
+        JOIN fuentes_datos f ON f.id_fuente = l.id_fuente
+        WHERE {_FILTRO}
+        ORDER BY l.fecha_medicion DESC
+        LIMIT %(limite)s;
+    """, p)
+    return df

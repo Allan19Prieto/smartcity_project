@@ -21,7 +21,7 @@ def render_export_bar(df, filename_prefix: str):
         )
 
 def render():
-    st.title("Módulo Analítico Distribuido (Apache Spark)")
+    st.header("Módulo Analítico Distribuido (Apache Spark)")
     st.markdown(
         """
         Este módulo presenta los **diez resultados analíticos obligatorios del Sprint 2**,

@@ -1,0 +1,8 @@
+# Tema del dashboard (Streamlit lo lee desde el directorio donde se ejecuta `streamlit run`).
+[theme]
+base = "light"
+primaryColor = "#1D6A96"
+backgroundColor = "#F7F9FC"
+secondaryBackgroundColor = "#EEF2F7"
+textColor = "#1F2D3D"
+font = "sans serif"

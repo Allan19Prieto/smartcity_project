@@ -42,7 +42,7 @@ def _leer_historial() -> pd.DataFrame:
 
 
 def render():
-    st.title("Evaluación de Rendimiento: PostgreSQL vs Apache Spark")
+    st.header("Evaluación de Rendimiento: PostgreSQL vs Apache Spark")
     st.markdown(
         """
         Comparación **medida** entre el motor relacional indexado (**PostgreSQL 15**) y el motor de
