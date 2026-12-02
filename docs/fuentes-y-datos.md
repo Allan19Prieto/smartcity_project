@@ -1,29 +1,20 @@
 # Fuentes y datos
 
-## Fuentes propuestas por el equipo
+## Fuentes integradas en el proyecto
 
-Estas fuentes aparecen en la planificación compartida del proyecto:
+| Fuente | Dataset | Uso | Estado actual |
+| :--- | :--- | :--- | :--- |
+| [IoTDataset / Kaggle (Birmingham Parking)](https://iotdataset.com/topic/smart-city) | `dataset/parking.csv` | Ocupación y capacidad de estacionamientos | **Integrado** mediante `carga_csv.py` (35,501 registros válidos + 385 anomalías conservadas en `raw`). |
+| [Kaggle (Multi-City Traffic)](https://www.kaggle.com/datasets/) | `dataset/trafico.csv` | Aforo vehicular, velocidad media, AQI y accidentes | **Integrado** mediante `carga_csv.py` (300 registros multi-ciudad). |
+| Generador Sintético SmartCity (`carga_sintetica.py`) | Telemetría IoT con perfiles por zona/hora | Escalamiento masivo en PostgreSQL, MongoDB, HDFS y Spark | **Integrado** (550,000+ lecturas, 1.17M+ mediciones, 5,500 eventos/alertas). |
+| [CityPulse](http://iot.ee.surrey.ac.uk:8080/datasets.html) / [ISONE Energy](https://www.kaggle.com/datasets/datasetengineer/isone-smart-city-energy-dataset) | Variables ambientales y energía | Referencia de ampliación futura | No cargados; variables ambientales cubiertas en el catálogo `variables_medicion`. |
 
-| Fuente | Dataset propuesto | Uso | Estado aquí |
-|---|---|---|---|
-| [CityPulse](http://iot.ee.surrey.ac.uk:8080/datasets.html) | Pollution y weather | Variables ambientales | No hay archivos descargados ni carga registrada. |
-| [IoTDataset](https://iotdataset.com/topic/smart-city) | Smart Urban Sensor Network Data; incluye parking Birmingham y tráfico urbano multi-ciudad | Movilidad | No hay archivos descargados ni carga registrada. |
-| [Kaggle](https://www.kaggle.com/datasets/datasetengineer/isone-smart-city-energy-dataset) | ISONE Smart City Energy Dataset | Energía | Propuesto; falta confirmar archivo, licencia y carga. |
-| [Kaggle](https://www.kaggle.com/datasets/rednivrug/unisys) | Dataset de transporte público indicado en la planificación | Transporte | Propuesto; falta confirmar archivo, licencia y carga. |
+## Contrato común implementado
 
-La planificación del equipo atribuye licencias a algunos datasets, pero deben verificarse en la página y archivo exactos que se descarguen. No afirmar que una fuente se integró hasta tener el archivo y el proceso de carga documentados.
+Todos los flujos (`carga_csv.py`, `carga_sintetica.py`, `hadoop/exportar_e_ingestar_hdfs.py` y `spark/etl_depurado.py`) respetan el contrato unificado entre motores:
 
-## Datos que usa la mini demo
-
-La mini demo contiene tres sensores y cinco lecturas de ejemplo escritos directamente en mini_demo.py. Son datos de prueba pequeños; no provienen de los datasets anteriores.
-
-## Contrato común pendiente
-
-Antes de integrar fuentes reales, completar y acordar:
-
-- identificador estable de sensor y de registro de origen;
-- zona y ciudad;
-- fecha y zona horaria;
-- nombre de variable y unidad;
-- tratamiento de valores faltantes y duplicados;
-- relación entre cada lectura de MongoDB y su registro estructurado en PostgreSQL.
+- Identificador estable de sensor (`id_sensor` / `codigo_sensor`) y clave de origen (`id_fuente`, `clave_origen`).
+- Zonas geográficas de la Gran Área Metropolitana de Costa Rica (`ubicaciones`) con latitud/longitud reales.
+- Fechas normalizadas en UTC (`fecha_medicion` y `fecha_recepcion`).
+- Variables y unidades canónicas (`capacidad`, `ocupacion`, `velocidad_media`, `vehiculos`, `temperatura`, `aqi`).
+- Trazabilidad cruzada mediante `lecturas_limpias.id_documento_mongo` y exportación hacia `/historico_smartcity/crudo/` en HDFS.

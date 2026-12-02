@@ -1,7 +1,7 @@
 """Módulo de Exploración y Linaje en Hadoop HDFS (Data Lake Distribuido)."""
 
 import streamlit as st
-from services.db_service import get_hdfs_files, check_hdfs_connection
+from services.db_service import get_hdfs_files, check_hdfs_connection, get_storage_volume_summary
 
 def render():
     st.title("Data Lake Distribuido (Hadoop HDFS)")
@@ -38,10 +38,14 @@ def render():
         st.dataframe(filtered_df, use_container_width=True, hide_index=True)
 
         st.markdown("#### Parámetros de Operación del Clúster")
+        df_vol, _, _ = get_storage_volume_summary()
+        hdfs_row = df_vol[df_vol["Motor"] == "Hadoop HDFS"]
+        hdfs_mb = float(hdfs_row.iloc[0]["MB"]) if not hdfs_row.empty else 0.0
+        hdfs_det = str(hdfs_row.iloc[0]["Detalle"]) if not hdfs_row.empty else "Data Lake HDFS"
         c1, c2, c3 = st.columns(3)
         c1.metric("Factor de Replicación", "3x", "Tolerancia a fallos de nodo")
         c2.metric("Formato de Almacenamiento", "Apache Parquet", "Compresión columnar Snappy")
-        c3.metric("Capacidad Asignada", "500 GB", "Volumen distribuido")
+        c3.metric("Volumen Real en HDFS", f"{hdfs_mb:,.2f} MB", hdfs_det)
 
     with tab2:
         st.subheader("Ciclo de Vida y Trazabilidad del Dato")

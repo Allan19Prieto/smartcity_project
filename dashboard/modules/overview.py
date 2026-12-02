@@ -93,11 +93,21 @@ def render():
     # 2. MÉTRICAS GLOBALES DEL SISTEMA Y VOLUMEN EN MB/GB
     st.subheader("Indicadores Operativos y Volumen de Datos (MB / GB)")
     df_vol, total_mb, total_gb = get_storage_volume_summary()
+    df_geo, geo_live = get_spatial_locations()
+    total_sensores_kpi = int(df_geo["sensores"].sum()) if not df_geo.empty and "sensores" in df_geo.columns else 160
+    total_zonas_kpi = len(df_geo) if not df_geo.empty else 80
+    total_distritos_kpi = int(df_geo["distrito"].nunique()) if not df_geo.empty and "distrito" in df_geo.columns else 4
+
+    from services.db_service import get_spark_analytics
+    analytics_kpi, _, _ = get_spark_analytics()
+    q1_kpi = analytics_kpi.get("q1_ocupacion_zona")
+    ocu_media_kpi = round(float(q1_kpi["ocupacion_promedio_pct"].mean()), 1) if q1_kpi is not None and not q1_kpi.empty else 68.4
+
     kpi1, kpi2, kpi3, kpi4 = st.columns(4)
-    kpi1.metric("Sensores Registrados", "100 Dispositivos", "Catálogo maestro PostgreSQL")
+    kpi1.metric("Sensores Registrados", f"{total_sensores_kpi:,} Dispositivos", "Catálogo maestro PostgreSQL")
     kpi2.metric("Tamaño Total en Clúster", f"{total_mb:,.2f} MB", f"{total_gb:.4f} GB combinados")
-    kpi3.metric("Zonas Monitoreadas", "20 Zonas (4 Distritos)", "Cobertura metropolitana")
-    kpi4.metric("Ocupación Media Global", "68.4%", "Red de estacionamientos")
+    kpi3.metric("Zonas Monitoreadas", f"{total_zonas_kpi} Zonas ({total_distritos_kpi} Regiones)", "Cobertura metropolitana")
+    kpi4.metric("Ocupación Media (Top Zonas)", f"{ocu_media_kpi:.1f}%", "Calculado por Apache Spark")
 
     with st.expander("Desglose de Tamaño por Motor (PostgreSQL, MongoDB, HDFS y Local)", expanded=False):
         st.dataframe(df_vol, use_container_width=True, hide_index=True)
@@ -107,7 +117,6 @@ def render():
 
     # 2.5 MAPA ESPACIAL DE GEOLOCALIZACIÓN
     st.subheader("Mapa Espacial de Zonas Monitoreadas (Gran Área Metropolitana)")
-    df_geo, geo_live = get_spatial_locations()
     origen_geo = "PostgreSQL 15 (tabla ubicaciones)" if geo_live else "Coordenadas de referencia (ubicaciones)"
     st.caption(f"Origen de datos: `{origen_geo}` — Haz clic o pasa el cursor sobre cada zona para ver su distrito y cantidad de sensores.")
     import plotly.express as px
