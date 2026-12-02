@@ -48,6 +48,7 @@ st.markdown("""
 
 # Importar submódulos del sistema
 from modules import overview, postgres_module, mongo_module, spark_module, hdfs_module, benchmark_module
+from services.filtros import barra_filtros
 
 def main():
     # Menú lateral de navegación
@@ -71,6 +72,10 @@ def main():
         )
 
         st.divider()
+        # Filtros globales: se conservan al cambiar de sección.
+        filtros = barra_filtros()
+
+        st.divider()
         st.caption("Tecnologías Integradas:")
         st.markdown(
             """
@@ -85,7 +90,7 @@ def main():
 
     # Renderizado condicional según el módulo seleccionado
     if modulo == "Visión General de la Arquitectura":
-        overview.render()
+        overview.render(filtros)
 
     elif modulo == "Módulo Relacional (PostgreSQL)":
         postgres_module.render()

@@ -8,8 +8,9 @@ Requiere haber ejecutado antes: python poblacion_inicial.py
 import argparse
 import os
 import random
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 from bson.decimal128 import Decimal128
 from bson.int64 import Int64
@@ -48,6 +49,8 @@ class Catalogo:
     variables: dict  # codigo -> (id_variable, unidad)
     niveles: dict  # codigo -> id_nivel
     sensores: list
+    # id_ciudad -> zona horaria. Los perfiles por hora usan la hora local de la ciudad.
+    zonas_horarias: dict = field(default_factory=dict)
 
 
 def leer_catalogo(conn) -> Catalogo:
@@ -69,6 +72,8 @@ def leer_catalogo(conn) -> Catalogo:
             cur.execute("SELECT id_ciudad,array_agg(id_ruta ORDER BY id_ruta) FROM rutas "
                         "WHERE id_fuente=%s GROUP BY id_ciudad", (source,))
             routes = dict(cur.fetchall())
+            cur.execute("SELECT id_ciudad,zona_horaria FROM ciudades WHERE zona_horaria IS NOT NULL")
+            time_zones = {city: ZoneInfo(name) for city, name in cur.fetchall()}
             cur.execute("""
                 SELECT s.id_sensor, s.id_ubicacion, u.id_ciudad, s.id_tipo_sensor,
                        t.id_categoria, s.id_organismo, array_agg(v.codigo_variable)
@@ -100,7 +105,7 @@ def leer_catalogo(conn) -> Catalogo:
         sensors.append(Sensor(sensor_id, kind, context))
     if not sensors:
         raise RuntimeError("No hay sensores para simular. Ejecuta primero: python poblacion_inicial.py")
-    return Catalogo(source, variables, levels, sensors)
+    return Catalogo(source, variables, levels, sensors, time_zones)
 
 
 def sensor_de(i: int, catalog: Catalogo) -> Sensor:
@@ -116,7 +121,8 @@ def reading_rows(i: int, rng: random.Random, catalog: Catalogo):
     sensor = sensor_de(i, catalog)
     context = dict(sensor.contexto)
     dt = START + timedelta(minutes=i)
-    hour = dt.hour
+    # Las fechas se guardan en UTC; las horas pico se definen en hora local (UTC-6 en Costa Rica).
+    hour = dt.astimezone(catalog.zonas_horarias.get(context["id_ciudad"], timezone.utc)).hour
     zone_group = context["id_ubicacion"] % 5
     is_parking = sensor.clase == "parking"
     if is_parking:
@@ -193,9 +199,14 @@ def load_data(conn, database, reading_count: int = CANTIDAD_PREDETERMINADA) -> N
         VALUES %s ON CONFLICT(id_fuente,clave_origen) DO UPDATE SET clave_origen=EXCLUDED.clave_origen
         RETURNING id_lectura,clave_origen,id_sensor
     """
-    sql_measure_insert = "INSERT INTO mediciones_limpias(id_lectura,id_variable,valor) VALUES %s ON CONFLICT DO NOTHING"
-    sql_park = "INSERT INTO lecturas_parking(id_lectura,id_estacionamiento) VALUES %s ON CONFLICT DO NOTHING"
-    sql_traffic = "INSERT INTO lecturas_trafico(id_lectura,id_ruta,id_nivel) VALUES %s ON CONFLICT DO NOTHING"
+    # MongoDB reemplaza el documento completo (ReplaceOne). PostgreSQL debe actualizar igual:
+    # si el generador cambia sus valores, repetirlo deja ambas bases con los mismos datos.
+    sql_measure_insert = ("INSERT INTO mediciones_limpias(id_lectura,id_variable,valor) VALUES %s "
+                          "ON CONFLICT(id_lectura,id_variable) DO UPDATE SET valor=EXCLUDED.valor")
+    sql_park = ("INSERT INTO lecturas_parking(id_lectura,id_estacionamiento) VALUES %s "
+                "ON CONFLICT(id_lectura) DO UPDATE SET id_estacionamiento=EXCLUDED.id_estacionamiento")
+    sql_traffic = ("INSERT INTO lecturas_trafico(id_lectura,id_ruta,id_nivel) VALUES %s "
+                   "ON CONFLICT(id_lectura) DO UPDATE SET id_ruta=EXCLUDED.id_ruta, id_nivel=EXCLUDED.id_nivel")
     collection = database.lecturas
     for start in range(1, reading_count + 1, BATCH_SIZE):
         end = min(start + BATCH_SIZE, reading_count + 1)

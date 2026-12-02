@@ -1,4 +1,5 @@
 import random
+from zoneinfo import ZoneInfo
 import re
 import sys
 import tempfile
@@ -102,6 +103,33 @@ class Tests(unittest.TestCase):
         self.assertEqual(calls[3][1][0][:2], (9001, 8))
         self.assertIn('ON CONFLICT(id_fuente,clave_origen)', calls[0][0])
         events.assert_called_once_with(db, 0, catalog)
+
+    def test_postgres_updates_like_mongo(self):
+        # MongoDB usa ReplaceOne: si el generador cambia, PostgreSQL debe actualizar los mismos valores.
+        conn, db = MagicMock(), MagicMock()
+        calls = []
+        def values(cur, sql, rows, **kwargs):
+            calls.append(sql)
+            if 'RETURNING' in sql:
+                return [(9001, 'generado:fila0000001', 20), (9002, 'generado:fila0000002', 10)]
+        with patch('carga_sintetica.leer_catalogo', return_value=self.catalogo()), patch('carga_sintetica.sincronizar_lecturas'), patch('carga_sintetica.execute_values', side_effect=values), patch('carga_sintetica.create_events_and_alerts'):
+            load_data(conn, db, 2)
+        self.assertIn('DO UPDATE SET valor=EXCLUDED.valor', calls[1])
+        self.assertIn('DO UPDATE SET id_estacionamiento', calls[2])
+        self.assertIn('DO UPDATE SET id_ruta=EXCLUDED.id_ruta, id_nivel=EXCLUDED.id_nivel', calls[3])
+
+    def test_peak_hours_use_city_local_time(self):
+        # 13:00-13:59 UTC son las 7 a. m. en Costa Rica (UTC-6): hora pico, velocidad 12-34 km/h en la zona 1.
+        catalog = self.catalogo()
+        local = Catalogo(catalog.fuente, catalog.variables, catalog.niveles, catalog.sensores,
+                         {1: ZoneInfo('America/Costa_Rica')})
+        speeds = []
+        for i in range(781, 840, 2):  # Índices impares: sensor de tráfico.
+            _, _, measures, _, is_parking = reading_rows(i, random.Random(i), local)
+            self.assertFalse(is_parking)
+            speeds.append(dict(measures)[3])
+        self.assertLessEqual(max(speeds), 34)
+        self.assertGreaterEqual(min(speeds), 12)
 
     def test_synthetic_stops_if_sensors_changed(self):
         conn, db = MagicMock(), MagicMock()

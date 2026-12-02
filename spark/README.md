@@ -17,4 +17,6 @@ python spark/etl_depurado.py
 python spark/analitica_spark.py
 ```
 
-Los scripts intentan conectarse automáticamente al clúster `spark://spark-master:7077` (con `spark-worker` activo en `docker-compose.yml`) y utilizan `local[*]` como respaldo si el clúster maestro no estuviera levantado.
+Por defecto los scripts usan `local[*]`: Spark corre dentro del contenedor `app` y **no usa** el `spark-worker`. Para usar el clúster, definir la variable `SPARK_MASTER=spark://spark-master:7077` al ejecutarlos (no verificado en este entorno). El modo usado queda registrado en `data_lake/benchmark_resultados.json`.
+
+`spark/etl_depurado.py` une las exportaciones de PostgreSQL y MongoDB y elimina los duplicados por `id_documento_mongo`, porque ambas contienen las mismas lecturas. La columna `hora` es la hora local de la ciudad.

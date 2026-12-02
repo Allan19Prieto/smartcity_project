@@ -118,13 +118,17 @@ ORDER BY total_vehiculos DESC
 FETCH FIRST 1 ROWS ONLY;
 
 -- Pregunta de Negocio 2: ¿Cuál es la hora de mayor congestión?
-    SELECT EXTRACT(HOUR FROM l.fecha_medicion) AS hora_del_dia,
+    -- Hora local de la ciudad: fecha_medicion se guarda en UTC.
+    SELECT EXTRACT(HOUR FROM l.fecha_medicion AT TIME ZONE COALESCE(c.zona_horaria, 'UTC')) AS hora_del_dia,
         COUNT(*) AS lecturas_congestionadas
     FROM lecturas_trafico lt
     JOIN lecturas_limpias l ON l.id_lectura = lt.id_lectura
+    JOIN sensores s ON s.id_sensor = l.id_sensor
+    JOIN ubicaciones u ON u.id_ubicacion = s.id_ubicacion
+    JOIN ciudades c ON c.id_ciudad = u.id_ciudad
     JOIN niveles_congestion nc ON nc.id_nivel = lt.id_nivel
     WHERE nc.codigo = 'alta'
-    GROUP BY EXTRACT(HOUR FROM l.fecha_medicion)
+    GROUP BY 1
     ORDER BY lecturas_congestionadas DESC
     FETCH FIRST 1 ROWS ONLY;
 

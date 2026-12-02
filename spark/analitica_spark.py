@@ -4,10 +4,16 @@ Calcula los 10 análisis obligatorios del Sprint 2 a partir de los datos en HDFS
 (`/historico_smartcity/depurado/` y `/historico_smartcity/crudo/`), guarda los
 resultados en `/historico_smartcity/analitica/` (HDFS) y exporta los 10 archivos
 Apache Parquet a `data_lake/analitica_spark/` para el dashboard en Streamlit.
+
+Al final mide la MISMA agregación en Spark y en PostgreSQL (conteo y promedio por zona
+y variable), 3 veces cada una, y guarda la mediana en data_lake/benchmark_resultados.json.
+Cada ejecución se agrega a data_lake/benchmark_historial.jsonl: al correr el pipeline con
+distintos volúmenes, el dashboard arma la curva de escalamiento con mediciones reales.
 """
 
 import json
 import os
+import statistics
 import time
 from pathlib import Path
 
@@ -18,6 +24,18 @@ ROOT = Path(__file__).resolve().parents[1]
 HDFS_NN = os.getenv("HDFS_NAMENODE", "hdfs://namenode:9000")
 SPARK_MASTER = os.getenv("SPARK_MASTER", "local[*]")
 OUT_LOCAL = ROOT / "data_lake" / "analitica_spark"
+REPETICIONES = 3
+AGREGACION = "Conteo y promedio de mediciones por zona y variable (GROUP BY zona, variable)"
+
+
+def mediana_ms(tarea, repeticiones: int = REPETICIONES) -> float:
+    """Ejecuta la tarea varias veces y devuelve la mediana en milisegundos."""
+    tiempos = []
+    for _ in range(repeticiones):
+        t0 = time.perf_counter()
+        tarea()
+        tiempos.append((time.perf_counter() - t0) * 1000)
+    return round(statistics.median(tiempos), 2)
 
 
 def crear_spark_session() -> SparkSession:
@@ -253,7 +271,17 @@ def main() -> int:
 
     duracion_ms = round((time.time() - t_inicio) * 1000, 2)
 
-    # Medición comparativa real equivalente en PostgreSQL (agregación por zona y variable)
+    # Misma agregación en ambos motores. Spark relee el Parquet en cada repetición
+    # (sin la caché de arriba), así que incluye la lectura desde HDFS.
+    def agregacion_spark():
+        (spark.read.parquet(depurado_path)
+         .groupBy("nombre_zona", "codigo_variable")
+         .agg(F.count("*").alias("mediciones"), F.avg("valor").alias("promedio"))
+         .collect())
+
+    print(f"Midiendo la misma agregación en Spark y PostgreSQL ({REPETICIONES} repeticiones)...", flush=True)
+    spark_agg_ms = mediana_ms(agregacion_spark)
+
     pg_tiempo_ms = None
     pg_filas = None
     try:
@@ -266,36 +294,44 @@ def main() -> int:
             password=os.getenv("PGPASSWORD", "password123"),
             connect_timeout=5,
         )
-        t_pg0 = time.time()
         with conn_pg.cursor() as cur:
-            cur.execute("""
-                SELECT u.nombre_zona, v.codigo_variable, COUNT(*), AVG(m.valor)
-                FROM mediciones_limpias m
-                JOIN lecturas_limpias l ON l.id_lectura = m.id_lectura
-                JOIN sensores s ON s.id_sensor = l.id_sensor
-                JOIN ubicaciones u ON u.id_ubicacion = s.id_ubicacion
-                JOIN variables_medicion v ON v.id_variable = m.id_variable
-                GROUP BY u.nombre_zona, v.codigo_variable;
-            """)
-            cur.fetchall()
+            def agregacion_postgres():
+                cur.execute("""
+                    SELECT u.nombre_zona, v.codigo_variable, COUNT(*), AVG(m.valor)
+                    FROM mediciones_limpias m
+                    JOIN lecturas_limpias l ON l.id_lectura = m.id_lectura
+                    JOIN sensores s ON s.id_sensor = l.id_sensor
+                    JOIN ubicaciones u ON u.id_ubicacion = s.id_ubicacion
+                    JOIN variables_medicion v ON v.id_variable = m.id_variable
+                    GROUP BY u.nombre_zona, v.codigo_variable;
+                """)
+                cur.fetchall()
+
+            pg_tiempo_ms = mediana_ms(agregacion_postgres)
             cur.execute("SELECT COUNT(*) FROM mediciones_limpias;")
             pg_filas = int(cur.fetchone()[0])
-        pg_tiempo_ms = round((time.time() - t_pg0) * 1000, 2)
         conn_pg.close()
     except Exception as exc:
         print(f"[Aviso] No se pudo medir benchmark en PostgreSQL: {exc}", flush=True)
 
     resumen_bench = {
-        "spark_registros_procesados": total_filas,
-        "spark_tiempo_total_ms": duracion_ms,
-        "spark_master": spark.sparkContext.master,
-        "pg_registros_medidos": pg_filas,
-        "pg_tiempo_agregacion_ms": pg_tiempo_ms,
         "fecha_ejecucion": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "spark_master": spark.sparkContext.master,
+        "agregacion": AGREGACION,
+        "repeticiones": REPETICIONES,
+        "spark_agregacion_ms": spark_agg_ms,
+        "spark_registros_procesados": total_filas,
+        "pg_tiempo_agregacion_ms": pg_tiempo_ms,
+        "pg_registros_medidos": pg_filas,
+        # Tiempo de los 10 análisis completos: no es comparable con la agregación de PostgreSQL.
+        "spark_tiempo_total_ms": duracion_ms,
     }
-    (ROOT / "data_lake" / "benchmark_resultados.json").write_text(
-        json.dumps(resumen_bench, indent=2), encoding="utf-8"
-    )
+    data_lake = ROOT / "data_lake"
+    (data_lake / "benchmark_resultados.json").write_text(json.dumps(resumen_bench, indent=2), encoding="utf-8")
+    with (data_lake / "benchmark_historial.jsonl").open("a", encoding="utf-8") as historial:
+        historial.write(json.dumps(resumen_bench) + "\n")
+    print(f"Misma agregación -> Spark: {spark_agg_ms:,.0f} ms ({total_filas:,} mediciones) | "
+          f"PostgreSQL: {pg_tiempo_ms if pg_tiempo_ms is not None else 'N/D'} ms ({pg_filas or 0:,} mediciones)", flush=True)
     print(f"Analítica Spark completada en {duracion_ms} ms sobre {total_filas:,} registros.", flush=True)
     spark.stop()
     return 0
