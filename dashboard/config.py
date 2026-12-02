@@ -43,3 +43,6 @@ HDFS_URL = f"http://{HDFS_HOST}:{HDFS_PORT}/webhdfs/v1"
 SPARK_HOST = os.getenv("SPARK_HOST", resolve_host(["spark-master", "smartcity-desktop-spark-master-1", "smartcity-sprint1-spark-master-1", "spark_master"], "localhost"))
 SPARK_PORT = int(os.getenv("SPARK_PORT", "8080"))
 SPARK_MASTER_URL = f"http://{SPARK_HOST}:{SPARK_PORT}"
+
+# Zona horaria de SmartCity: los filtros de fecha y las horas se interpretan en hora local.
+TZ_CIUDAD = os.getenv("TZ_CIUDAD", "America/Costa_Rica")

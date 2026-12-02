@@ -35,9 +35,9 @@ Ejecutado mediante `python ejecutar_todo.py` y medido con `python scripts/tamano
 
 * **PostgreSQL:** `585,801` lecturas limpias y `1,172,344` mediciones (**418.93 MB**).
 * **MongoDB:** `585,801` lecturas + `5,500` eventos + `5,500` alertas + `550` incidentes (**514.04 MB** con índices).
-* **Hadoop HDFS:** `47` archivos distribuidos en `/historico_smartcity/` (**260.33 MB** lógicos; **781.0 MB** consumidos con replicación 3x).
-* **Total combinado en clúster:** **~1.19 GB** (Nivel **Avanzado: 1–5 GB** según la rúbrica oficial).
-* **Procesamiento Spark (`spark/analitica_spark.py`):** Los **10 análisis obligatorios** completos sobre **1,300,742 registros** en formato Apache Parquet se completaron en **~32.8 segundos** (`local[*]`), manteniendo el archivo `data_lake/benchmark_resultados.json` actualizado con cada ejecución.
+* **Hadoop HDFS:** `47` archivos distribuidos en `/historico_smartcity/` (**260.33 MB** lógicos). La replicación configurada es 3x, pero con un solo datanode cada bloque tiene una sola copia física.
+* **Nivel según la rúbrica:** se toma la **copia más grande** (MongoDB, 514.04 MB con índices). No se suman los motores: PostgreSQL, MongoDB y HDFS guardan copias de las mismas lecturas, y sumarlos contaría los mismos datos varias veces. Para el valor actualizado, ejecutar `python scripts/tamano_datos.py`.
+* **Procesamiento Spark (`spark/analitica_spark.py`):** los **10 análisis obligatorios** se completaron en **~32.8 segundos** (`local[*]`). Esa medición contaba cada medición dos veces (la capa depurada unía PostgreSQL y MongoDB sin quitar duplicados; ya corregido). La comparación con PostgreSQL usa ahora la **misma agregación** en ambos motores: ver `data_lake/benchmark_resultados.json` y la pestaña de rendimiento del dashboard tras volver a ejecutar el pipeline.
 
 ---
 

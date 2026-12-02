@@ -274,12 +274,22 @@ def get_hdfs_files():
     return pd.DataFrame(get_mock_hdfs_tree()), False
 
 
+MB = 1_000_000  # Igual que carga_sintetica.py y scripts/tamano_datos.py: 1 MB = 1.000.000 bytes.
+
+
 def get_storage_volume_summary():
-    """Calcula el tamaño real en MB y GB en PostgreSQL, MongoDB, HDFS y disco local."""
+    """Tamaño real de cada motor, por separado.
+
+    PostgreSQL, MongoDB y HDFS guardan copias de las mismas lecturas, así que sumarlos
+    contaría los mismos datos varias veces. Devuelve (tabla, MB de la copia más grande).
+    """
     from pathlib import Path
     rows = []
 
-    # PostgreSQL
+    def fila(motor, estado, num_bytes, que_mide, detalle):
+        rows.append({"Motor": motor, "Estado": estado, "MB": round(num_bytes / MB, 1),
+                     "Qué se mide": que_mide, "Detalle": detalle})
+
     pg_bytes, pg_detalle, pg_estado = 0, "Sin conexión", "OFFLINE"
     if check_postgres_connection()[0]:
         try:
@@ -294,9 +304,8 @@ def get_storage_volume_summary():
             pg_estado, pg_detalle = "ONLINE", f"{n_lec:,} lecturas limpias"
         except Exception:
             pass
-    rows.append({"Motor": "PostgreSQL 15", "Estado": pg_estado, "MB": round(pg_bytes / (1024**2), 2), "GB": round(pg_bytes / (1024**3), 4), "Detalle": pg_detalle})
+    fila("PostgreSQL 15", pg_estado, pg_bytes, "Base completa en disco (tablas + índices)", pg_detalle)
 
-    # MongoDB
     mg_bytes, mg_detalle, mg_estado = 0, "Sin conexión", "OFFLINE"
     if check_mongo_connection()[0]:
         try:
@@ -304,15 +313,14 @@ def get_storage_volume_summary():
             client = MongoClient(MONGO_URI, serverSelectionTimeoutMS=1500)
             db = client[MONGO_DB]
             stats = db.command("dbStats")
-            mg_bytes = int(stats.get("dataSize", 0)) + int(stats.get("indexSize", 0))
+            mg_bytes = int(stats.get("dataSize", 0))
             docs = sum(db[c].estimated_document_count() for c in ("lecturas", "eventos", "alertas", "incidentes") if c in db.list_collection_names())
             client.close()
             mg_estado, mg_detalle = "ONLINE", f"{docs:,} documentos"
         except Exception:
             pass
-    rows.append({"Motor": "MongoDB 6.0", "Estado": mg_estado, "MB": round(mg_bytes / (1024**2), 2), "GB": round(mg_bytes / (1024**3), 4), "Detalle": mg_detalle})
+    fila("MongoDB 6.0", mg_estado, mg_bytes, "Documentos sin comprimir (dataSize, sin índices)", mg_detalle)
 
-    # HDFS
     hd_bytes, hd_detalle, hd_estado = 0, "Sin conexión", "OFFLINE"
     if check_hdfs_connection()[0]:
         try:
@@ -323,9 +331,8 @@ def get_storage_volume_summary():
                 hd_estado, hd_detalle = "ONLINE", f"{cs.get('fileCount', 0)} archivos en HDFS"
         except Exception:
             pass
-    rows.append({"Motor": "Hadoop HDFS", "Estado": hd_estado, "MB": round(hd_bytes / (1024**2), 2), "GB": round(hd_bytes / (1024**3), 4), "Detalle": hd_detalle})
+    fila("Hadoop HDFS", hd_estado, hd_bytes, "Archivos en /historico_smartcity (sin contar réplicas)", hd_detalle)
 
-    # Local dataset + data_lake
     root_dir = Path(__file__).resolve().parents[2]
     local_bytes, local_files = 0, 0
     for sub in ("dataset", "data_lake"):
@@ -335,19 +342,45 @@ def get_storage_volume_summary():
                 if f.is_file():
                     local_bytes += f.stat().st_size
                     local_files += 1
-    rows.append({"Motor": "Disco Local (CSV + Parquet)", "Estado": "DISPONIBLE", "MB": round(local_bytes / (1024**2), 2), "GB": round(local_bytes / (1024**3), 4), "Detalle": f"{local_files} archivos"})
+    fila("Disco Local (CSV + Parquet)", "DISPONIBLE", local_bytes, "Archivos de dataset/ y data_lake/", f"{local_files} archivos")
 
     df = pd.DataFrame(rows)
-    total_mb = round(float(df["MB"].sum()), 2)
-    total_gb = round(total_mb / 1024, 4)
-    return df, total_mb, total_gb
+    # HDFS no cuenta como copia: guarda a la vez las exportaciones de PostgreSQL y de MongoDB.
+    mayor_copia_mb = max(pg_bytes, mg_bytes) / MB
+    return df, mayor_copia_mb
+
+
+def nivel_enunciado(mb: float) -> str:
+    """Nivel de la tabla de tamaño del enunciado (pág. 7)."""
+    if mb > 5000:
+        return "Muy Avanzado (> 5 GB)"
+    if mb >= 1000:
+        return "Avanzado (1–5 GB)"
+    if mb >= 500:
+        return "Recomendado (500 MB–1 GB)"
+    if mb >= 100:
+        return "Mínimo (100 MB)"
+    return "Bajo el mínimo (< 100 MB)"
+
+
+def get_catalog_kpis():
+    """Conteos reales del catálogo. Devuelve None si PostgreSQL no responde."""
+    df, ok, _ = execute_postgres_query("""
+        SELECT (SELECT COUNT(*) FROM sensores) AS sensores,
+               (SELECT COUNT(*) FROM sensores WHERE estado_administrativo = 'activo') AS activos,
+               (SELECT COUNT(*) FROM ubicaciones) AS zonas,
+               (SELECT COUNT(DISTINCT distrito) FROM ubicaciones WHERE distrito IS NOT NULL) AS distritos;
+    """)
+    if not ok or df.empty:
+        return None
+    return {k: int(v) for k, v in df.iloc[0].items()}
 
 
 def get_spatial_locations():
-    """Retorna coordenadas de las zonas monitoreadas desde PostgreSQL (o referencia de respaldo)."""
+    """Zonas con coordenadas desde PostgreSQL. Sin conexión devuelve una tabla vacía (no inventa coordenadas)."""
     if check_postgres_connection()[0]:
         df, ok, _ = execute_postgres_query("""
-            SELECT u.nombre_zona AS zona, u.distrito,
+            SELECT u.id_ubicacion, u.nombre_zona AS zona, u.distrito,
                    u.latitud::float AS lat, u.longitud::float AS lon,
                    COUNT(DISTINCT s.id_sensor) AS sensores
             FROM ubicaciones u
@@ -356,11 +389,21 @@ def get_spatial_locations():
             GROUP BY u.id_ubicacion, u.nombre_zona, u.distrito, u.latitud, u.longitud
             ORDER BY u.id_ubicacion;
         """)
-        if ok and not df.empty:
+        if ok:
             return df, True
-    # Coordenadas de respaldo equivalentes al seed de ubicaciones en San José
-    fallback = pd.DataFrame([
-        {"zona": f"Zona {i:02d}", "distrito": f"Distrito {(i-1)//5 + 1}", "lat": 9.93 + i/1000.0, "lon": -84.08 - i/1000.0, "sensores": 5}
-        for i in range(1, 21)
-    ])
-    return fallback, False
+    return pd.DataFrame(), False
+
+
+def get_hdfs_replication():
+    """Réplicas reales en HDFS: las configuradas por archivo y los datanodes vivos."""
+    datanodes = None
+    try:
+        base = HDFS_URL.split("/webhdfs")[0]
+        r = requests.get(f"{base}/jmx?qry=Hadoop:service=NameNode,name=FSNamesystemState", timeout=2)
+        if r.status_code == 200:
+            beans = r.json().get("beans", [])
+            if beans:
+                datanodes = int(beans[0].get("NumLiveDataNodes", 0))
+    except Exception:
+        pass
+    return datanodes

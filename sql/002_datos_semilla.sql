@@ -5,7 +5,9 @@
 -- sistema. NO inserta datos transaccionales (lecturas_limpias, mediciones_limpias,
 -- lecturas_parking, lecturas_trafico): esos se generan con el sistema en uso.
 --
--- Es idempotente: DO NOTHING evita duplicados y no sobrescribe cambios posteriores.
+-- Es idempotente: se puede repetir sin duplicar. Las claves y estados usan DO NOTHING
+-- (no sobrescriben cambios posteriores). Zonas, organismos, estacionamientos y rutas usan
+-- DO UPDATE en sus nombres y coordenadas: repetir el script restaura esos valores.
 
 BEGIN;
 

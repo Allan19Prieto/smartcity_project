@@ -76,7 +76,7 @@ def render():
         if "Creación" in crud_op:
             st.markdown("##### Inserción de Documento (`insertOne`)")
             if "crud_ins_id" not in st.session_state:
-                st.session_state["crud_ins_id"] = "demo-custom-1"
+                st.session_state["crud_ins_id"] = f"demo-{int(datetime.now().timestamp())}"
             col_i1, col_i2 = st.columns(2)
             with col_i1:
                 ins_id = st.text_input("Identificador Único (_id):", key="crud_ins_id")
@@ -97,7 +97,11 @@ def render():
                         client.close()
                         st.success(f"Documento '{ins_id.strip()}' insertado correctamente en la colección 'crud_demo'.")
                     except Exception as e:
-                        st.error(f"Fallo en la operación de inserción: {e}")
+                        if e.__class__.__name__ == "DuplicateKeyError":
+                            st.warning(f"Ya existe un documento con _id '{ins_id.strip()}' (índice único de _id). "
+                                       "Cambia el identificador para insertar otro.")
+                        else:
+                            st.error(f"Fallo en la operación de inserción: {e}")
                 else:
                     st.success(f"Operación simulada: Documento '{ins_id.strip()}' registrado en memoria.")
 

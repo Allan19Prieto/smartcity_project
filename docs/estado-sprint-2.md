@@ -32,7 +32,7 @@ El segundo sprint del proyecto escala la infraestructura desarrollada en el Spri
 | **5. Pipeline de Spark** | Ingesta distribuida (`spark/etl_depurado.py`), limpieza y generación de particiones Parquet sobre **1,300,742 registros**. | Datasets depurados reproducibles en `/historico_smartcity/depurado/`. | **Completado** |
 | **6. Analítica Urbana** | Implementación de los diez análisis obligatorios con Spark SQL, DataFrames y Window Functions (`spark/analitica_spark.py`). | 10 archivos `.parquet` reales en HDFS y `data_lake/analitica_spark/`. | **Completado** |
 | **7. Publicación e Interfaz** | Panel centralizado en Streamlit con mapa espacial de la GAM, medidor de tamaño MB/GB, CRUD Mongo y benchmark real. | **Consultas por tecnología, mapa y gráficos con procedencia Spark demostrable.** | **Completado** |
-| **8. Cierre de Entrega** | Medición real de tiempos PostgreSQL vs. Spark (`benchmark_resultados.json`), medidor de volumen (`1.17+ GB`) y documentación final. | Repositorio completo, script maestro `ejecutar_todo.py` e informe actualizado. | **Completado** |
+| **8. Cierre de Entrega** | Medición real de tiempos PostgreSQL vs. Spark (`benchmark_resultados.json`), medidor de volumen por motor (sin sumar copias de las mismas lecturas) y documentación final. | Repositorio completo, script maestro `ejecutar_todo.py` e informe actualizado. | **Completado** |
 
 ---
 

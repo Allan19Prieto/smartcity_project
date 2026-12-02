@@ -94,13 +94,16 @@ ORDER BY total_vehiculos DESC;"""
 
         elif "Pregunta 2" in q:
             st.markdown("**Objetivo:** Identificar el período horario de máxima saturación de tráfico (nivel de congestión 'alta').")
-            sql_code = """SELECT EXTRACT(HOUR FROM l.fecha_medicion)::int AS hora_del_dia,
+            sql_code = """SELECT EXTRACT(HOUR FROM l.fecha_medicion AT TIME ZONE COALESCE(c.zona_horaria, 'UTC'))::int AS hora_del_dia,
        COUNT(*) AS lecturas_congestionadas
 FROM lecturas_trafico lt
 JOIN lecturas_limpias l ON l.id_lectura = lt.id_lectura
+JOIN sensores s ON s.id_sensor = l.id_sensor
+JOIN ubicaciones u ON u.id_ubicacion = s.id_ubicacion
+JOIN ciudades c ON c.id_ciudad = u.id_ciudad
 JOIN niveles_congestion nc ON nc.id_nivel = lt.id_nivel
 WHERE nc.codigo = 'alta'
-GROUP BY EXTRACT(HOUR FROM l.fecha_medicion)
+GROUP BY 1
 ORDER BY hora_del_dia;"""
             st.code(sql_code, language="sql")
 

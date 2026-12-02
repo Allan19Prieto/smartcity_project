@@ -64,11 +64,14 @@ def exportar_postgres_a_csv(limite: int) -> bytes:
             l.calidad,
             v.codigo_variable,
             m.valor,
-            v.unidad
+            v.unidad,
+            l.id_documento_mongo,
+            c.zona_horaria
         FROM lecturas_limpias l
         JOIN sensores s ON s.id_sensor = l.id_sensor
         JOIN tipos_sensor t ON t.id_tipo_sensor = s.id_tipo_sensor
         JOIN ubicaciones u ON u.id_ubicacion = s.id_ubicacion
+        JOIN ciudades c ON c.id_ciudad = u.id_ciudad
         JOIN mediciones_limpias m ON m.id_lectura = l.id_lectura
         JOIN variables_medicion v ON v.id_variable = m.id_variable
         ORDER BY l.id_lectura
@@ -79,7 +82,9 @@ def exportar_postgres_a_csv(limite: int) -> bytes:
     writer.writerow([
         "id_lectura", "id_sensor", "codigo_sensor", "tipo_sensor",
         "id_ubicacion", "nombre_zona", "fecha_medicion", "clase_lectura",
-        "calidad", "codigo_variable", "valor", "unidad"
+        "calidad", "codigo_variable", "valor", "unidad",
+        # Columnas al final: el mapper de MapReduce lee las primeras 12 por posición.
+        "id_documento_mongo", "zona_horaria"
     ])
     try:
         with conn.cursor(name="export_hdfs_cursor") as cur:

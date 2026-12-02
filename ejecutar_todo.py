@@ -10,7 +10,9 @@ Ejecuta desde cero todo el flujo del proyecto en orden:
   7. scripts/tamano_datos.py           -> Reporte de volumen en MB y GB por motor
 
 Uso (dentro del contenedor app):
-    python ejecutar_todo.py [--cantidad 550000] [--omitir-csv]
+    python ejecutar_todo.py [--cantidad N] [--omitir-csv]
+
+Sin --cantidad se usa la cantidad predeterminada de carga_sintetica.py (unos 700 MB en MongoDB).
 """
 
 import argparse
@@ -36,7 +38,8 @@ def correr_paso(titulo: str, cmd: list[str]) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Ejecución integral de SmartCity Analytics (Sprint 1 + Sprint 2)")
-    parser.add_argument("--cantidad", type=int, default=550000, help="Cantidad de lecturas sintéticas (default: 550000)")
+    parser.add_argument("--cantidad", type=int, default=None,
+                        help="Total de lecturas sintéticas (predeterminado: el de carga_sintetica.py)")
     parser.add_argument("--omitir-csv", action="store_true", help="Omite carga_csv.py si ya se cargaron los CSV")
     args = parser.parse_args()
 
@@ -47,7 +50,8 @@ def main() -> int:
     if not args.omitir_csv:
         pasos.append(("2/7 Carga de datasets reales (parking.csv y trafico.csv)", [py, "carga_csv.py"]))
     pasos.extend([
-        (f"3/7 Generación sintética sincronizada ({args.cantidad:,} lecturas)", [py, "carga_sintetica.py", "--cantidad", str(args.cantidad)]),
+        ("3/7 Generación sintética sincronizada",
+         [py, "carga_sintetica.py"] + (["--cantidad", str(args.cantidad)] if args.cantidad else [])),
         ("4/7 Exportación e ingesta histórica a Hadoop HDFS", [py, "hadoop/exportar_e_ingestar_hdfs.py"]),
         ("5/7 Pipeline PySpark ETL (HDFS crudo -> depurado Parquet)", [py, "spark/etl_depurado.py"]),
         ("6/7 Analítica PySpark (10 consultas + Parquet + Benchmark)", [py, "spark/analitica_spark.py"]),
