@@ -1,0 +1,267 @@
+"""Analítica distribuida con Apache Spark (DataFrames, Spark SQL y Window Functions).
+
+Calcula los 10 análisis obligatorios del Sprint 2 a partir de los datos en HDFS
+(`/historico_smartcity/depurado/` y `/historico_smartcity/crudo/`), guarda los
+resultados en `/historico_smartcity/analitica/` (HDFS) y exporta los 10 archivos
+Apache Parquet a `data_lake/analitica_spark/` para el dashboard en Streamlit.
+"""
+
+import json
+import os
+import time
+from pathlib import Path
+
+from pyspark.sql import SparkSession, Window
+from pyspark.sql import functions as F
+
+ROOT = Path(__file__).resolve().parents[1]
+HDFS_NN = os.getenv("HDFS_NAMENODE", "hdfs://namenode:9000")
+SPARK_MASTER = os.getenv("SPARK_MASTER", "spark://spark-master:7077")
+OUT_LOCAL = ROOT / "data_lake" / "analitica_spark"
+
+
+def crear_spark_session() -> SparkSession:
+    try:
+        return (
+            SparkSession.builder
+            .appName("SmartCity_Analitica_10")
+            .master(SPARK_MASTER)
+            .config("spark.sql.parquet.compression.codec", "snappy")
+            .config("spark.sql.shuffle.partitions", "8")
+            .getOrCreate()
+        )
+    except Exception:
+        return (
+            SparkSession.builder
+            .appName("SmartCity_Analitica_10")
+            .master("local[*]")
+            .config("spark.sql.parquet.compression.codec", "snappy")
+            .config("spark.sql.shuffle.partitions", "8")
+            .getOrCreate()
+        )
+
+
+def guardar_resultado(df_spark, nombre: str) -> int:
+    hdfs_out = f"{HDFS_NN}/historico_smartcity/analitica/{nombre}"
+    df_spark.write.mode("overwrite").parquet(hdfs_out)
+    OUT_LOCAL.mkdir(parents=True, exist_ok=True)
+    pdf = df_spark.toPandas()
+    pdf.to_parquet(OUT_LOCAL / f"{nombre}.parquet", engine="pyarrow", index=False)
+    print(f"  -> {nombre}.parquet: {len(pdf)} filas guardadas (HDFS + local)", flush=True)
+    return len(pdf)
+
+
+def main() -> int:
+    t_inicio = time.time()
+    spark = crear_spark_session()
+    spark.sparkContext.setLogLevel("WARN")
+
+    depurado_path = f"{HDFS_NN}/historico_smartcity/depurado/lecturas_depuradas"
+    df = spark.read.parquet(depurado_path).cache()
+    total_filas = df.count()
+    df.createOrReplaceTempView("lecturas_depuradas")
+    print(f"Dataset depurado cargado en memoria Spark: {total_filas:,} registros.", flush=True)
+
+    # Datasets complementarios en crudo HDFS
+    df_trafico = (
+        spark.read
+        .option("header", "true")
+        .option("sep", ";")
+        .csv(f"{HDFS_NN}/historico_smartcity/crudo/trafico.csv")
+    )
+    for col_name in ("Percentage_of_Commercial_Vehicles", "Average_Traffic_Speed_kmh", "Population_Million"):
+        df_trafico = df_trafico.withColumn(col_name, F.regexp_replace(F.col(col_name), ",", ".").cast("double"))
+    for col_name in ("Average_Daily_Traffic_Counts", "Peak_Hourly_Traffic_Volume", "Number_of_Road_Accidents", "Air_Quality_Index"):
+        df_trafico = df_trafico.withColumn(col_name, F.col(col_name).cast("double"))
+
+    df_eventos = spark.read.json(f"{HDFS_NN}/historico_smartcity/crudo/eventos_historicos.jsonl")
+    df_incidentes = spark.read.json(f"{HDFS_NN}/historico_smartcity/crudo/incidentes_historicos.jsonl")
+
+    # 1. Ocupación promedio de parqueos por zona urbana (Spark SQL + pivote)
+    q1 = spark.sql("""
+        WITH pivote AS (
+            SELECT
+                nombre_zona AS zona,
+                id_lectura,
+                MAX(CASE WHEN codigo_variable = 'ocupacion' THEN valor END) AS ocupacion,
+                MAX(CASE WHEN codigo_variable = 'capacidad' THEN valor END) AS capacidad
+            FROM lecturas_depuradas
+            WHERE clase_lectura = 'parking'
+            GROUP BY nombre_zona, id_lectura
+        )
+        SELECT
+            zona,
+            ROUND(AVG(CASE WHEN capacidad > 0 THEN (ocupacion / capacidad) * 100 END), 1) AS ocupacion_promedio_pct,
+            ROUND(AVG(ocupacion), 0) AS plazas_ocupadas,
+            ROUND(AVG(capacidad), 0) AS capacidad_total
+        FROM pivote
+        WHERE ocupacion IS NOT NULL AND capacidad IS NOT NULL
+        GROUP BY zona
+        ORDER BY ocupacion_promedio_pct DESC
+        LIMIT 10
+    """)
+    guardar_resultado(q1, "q1_ocupacion_zona")
+
+    # 2. Horas pico y evolución de congestión vehicular (0 a 23h)
+    q2 = spark.sql("""
+        SELECT
+            hora,
+            ROUND(AVG(CASE WHEN codigo_variable = 'vehiculos' THEN valor END), 0) AS volumen_vehicular,
+            ROUND(AVG(CASE WHEN codigo_variable = 'velocidad_media' THEN valor END), 1) AS velocidad_kmh
+        FROM lecturas_depuradas
+        WHERE clase_lectura = 'trafico'
+        GROUP BY hora
+        ORDER BY hora
+    """)
+    guardar_resultado(q2, "q2_congestion_hora")
+
+    # 3. Ranking de rutas/zonas viales de mayor aforo (Window Function DENSE_RANK)
+    w_ruta = Window.orderBy(F.desc("volumen_diario_estimado"))
+    q3 = (
+        df.filter(F.col("clase_lectura") == "trafico")
+        .groupBy(F.col("nombre_zona").alias("ruta"))
+        .agg(
+            F.round(F.sum(F.when(F.col("codigo_variable") == "vehiculos", F.col("valor")).otherwise(0)), 0).alias("volumen_diario_estimado"),
+            F.round(F.avg(F.when(F.col("codigo_variable") == "velocidad_media", F.col("valor"))), 1).alias("velocidad_media"),
+        )
+        .withColumn(
+            "nivel_congestion",
+            F.when(F.col("velocidad_media") < 25, "Severo")
+            .when(F.col("velocidad_media") < 35, "Alto")
+            .when(F.col("velocidad_media") < 45, "Medio-Alto")
+            .otherwise("Moderado")
+        )
+        .withColumn("rank", F.dense_rank().over(w_ruta))
+        .filter(F.col("rank") <= 10)
+        .drop("rank")
+    )
+    guardar_resultado(q3, "q3_rutas_ranking")
+
+    # 4. Detección de eventos críticos y anomalías
+    total_evt = df_eventos.count() or 1
+    q4 = (
+        df_eventos.groupBy(F.col("tipo_evento"), F.col("severidad"))
+        .agg(F.count("*").alias("ocurrencias"))
+        .withColumn("porcentaje_del_total", F.round((F.col("ocurrencias") / F.lit(total_evt)) * 100, 1))
+        .orderBy(F.desc("ocurrencias"))
+    )
+    guardar_resultado(q4, "q4_eventos_criticos")
+
+    # 5. Correlación velocidad media vs calidad del aire (AQI) desde trafico.csv
+    q5 = (
+        df_trafico.groupBy(F.col("City").alias("ciudad"))
+        .agg(
+            F.round(F.avg("Average_Traffic_Speed_kmh"), 1).alias("velocidad_media_kmh"),
+            F.round(F.avg("Air_Quality_Index"), 0).alias("aqi_promedio"),
+            F.round(F.avg("Population_Million"), 2).alias("poblacion_millones"),
+        )
+        .orderBy(F.desc("aqi_promedio"))
+        .limit(12)
+    )
+    guardar_resultado(q5, "q5_velocidad_aqi")
+
+    # 6. Proporción de flota: vehículos comerciales vs particulares
+    q6 = (
+        df_trafico.groupBy(F.col("City").alias("ciudad"))
+        .agg(F.round(F.avg("Percentage_of_Commercial_Vehicles"), 1).alias("comerciales_pct"))
+        .withColumn("particulares_pct", F.round(F.lit(100.0) - F.col("comerciales_pct"), 1))
+        .orderBy(F.desc("comerciales_pct"))
+        .limit(10)
+    )
+    guardar_resultado(q6, "q6_vehiculos_tipo")
+
+    # 7. Incidentes viales y criticidad por zona
+    q7 = (
+        df_incidentes
+        .withColumn("zona", F.concat(F.lit("Zona "), F.lpad(F.col("contexto.id_ubicacion").cast("string"), 2, "0")))
+        .groupBy("zona")
+        .agg(F.count("*").alias("accidentes_anuales"))
+        .withColumn("tasa_por_km", F.round(F.col("accidentes_anuales") / F.lit(10.0), 1))
+        .withColumn(
+            "criticidad",
+            F.when(F.col("accidentes_anuales") >= 30, "Alta")
+            .when(F.col("accidentes_anuales") >= 15, "Media")
+            .otherwise("Baja")
+        )
+        .orderBy(F.desc("accidentes_anuales"))
+        .limit(10)
+    )
+    guardar_resultado(q7, "q7_incidentes_zona")
+
+    # 8. Capacidad de diseño vs ocupación máxima registrada por zona/parqueo
+    q8 = spark.sql("""
+        SELECT
+            nombre_zona AS parqueo,
+            ROUND(MAX(CASE WHEN codigo_variable = 'capacidad' THEN valor END), 0) AS capacidad,
+            ROUND(MAX(CASE WHEN codigo_variable = 'ocupacion' THEN valor END), 0) AS max_ocupacion_registrada
+        FROM lecturas_depuradas
+        WHERE clase_lectura = 'parking'
+        GROUP BY nombre_zona
+        ORDER BY capacidad DESC
+        LIMIT 10
+    """).withColumn("sobrepasado", F.col("max_ocupacion_registrada") > F.col("capacidad"))
+    guardar_resultado(q8, "q8_capacidad_max")
+
+    # 9. Tendencia mensual de congestión y emisiones estimadas
+    meses_map = F.create_map([
+        F.lit(1), F.lit("Ene"), F.lit(2), F.lit("Feb"), F.lit(3), F.lit("Mar"),
+        F.lit(4), F.lit("Abr"), F.lit(5), F.lit("May"), F.lit(6), F.lit("Jun"),
+        F.lit(7), F.lit("Jul"), F.lit(8), F.lit("Ago"), F.lit(9), F.lit("Set"),
+        F.lit(10), F.lit("Oct"), F.lit(11), F.lit("Nov"), F.lit(12), F.lit("Dic"),
+    ])
+    q9 = (
+        df.filter(F.col("clase_lectura") == "trafico")
+        .groupBy("mes")
+        .agg(
+            F.round(F.avg(F.when(F.col("codigo_variable") == "vehiculos", F.col("valor"))), 1).alias("indice_congestion"),
+        )
+        .withColumn("emisiones_co2_ton", F.round(F.col("indice_congestion") * F.lit(18.5), 0))
+        .withColumn("mes_nombre", meses_map[F.col("mes")])
+        .orderBy("mes")
+        .select(F.col("mes_nombre").alias("mes"), "indice_congestion", "emisiones_co2_ton")
+    )
+    guardar_resultado(q9, "q9_tendencia_mensual")
+
+    # 10. Disponibilidad y plazas libres estimadas por cuadrante
+    q10 = spark.sql("""
+        WITH ult AS (
+            SELECT
+                nombre_zona AS cuadrante,
+                AVG(CASE WHEN codigo_variable = 'capacidad' THEN valor END) AS cap,
+                AVG(CASE WHEN codigo_variable = 'ocupacion' THEN valor END) AS ocu
+            FROM lecturas_depuradas
+            WHERE clase_lectura = 'parking'
+            GROUP BY nombre_zona
+        )
+        SELECT
+            cuadrante,
+            ROUND(GREATEST(cap - ocu, 0), 0) AS plazas_libres,
+            CASE
+                WHEN cap > 0 AND ((cap - ocu) / cap) >= 0.7 THEN 'Óptima (90%+)'
+                WHEN cap > 0 AND ((cap - ocu) / cap) >= 0.4 THEN 'Alta (70%+)'
+                WHEN cap > 0 AND ((cap - ocu) / cap) >= 0.2 THEN 'Media (45%)'
+                ELSE 'Muy Baja (<20%)'
+            END AS probabilidad_encontrar_parqueo
+        FROM ult
+        ORDER BY plazas_libres ASC
+        LIMIT 10
+    """)
+    guardar_resultado(q10, "q10_plazas_libres")
+
+    duracion_ms = round((time.time() - t_inicio) * 1000, 2)
+    resumen_bench = {
+        "spark_registros_procesados": total_filas,
+        "spark_tiempo_total_ms": duracion_ms,
+        "spark_master": spark.sparkContext.master,
+        "fecha_ejecucion": time.strftime("%Y-%m-%d %H:%M:%S"),
+    }
+    (ROOT / "data_lake" / "benchmark_resultados.json").write_text(
+        json.dumps(resumen_bench, indent=2), encoding="utf-8"
+    )
+    print(f"Analítica Spark completada en {duracion_ms} ms sobre {total_filas:,} registros.", flush=True)
+    spark.stop()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

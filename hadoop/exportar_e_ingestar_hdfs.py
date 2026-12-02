@@ -92,21 +92,19 @@ def exportar_postgres_a_csv(limite: int) -> bytes:
     return buf.getvalue().encode("utf-8")
 
 
-def exportar_mongo_eventos_jsonl(limite: int) -> bytes:
+def exportar_mongo_coleccion_jsonl(coleccion: str, proyeccion: dict, limite: int) -> bytes:
     uri = os.getenv("MONGODB_URI", "mongodb://admin:password123@mongodb:27017/?authSource=admin")
     client = MongoClient(uri, serverSelectionTimeoutMS=5000)
     db = client[os.getenv("MONGO_DATABASE", "smartcity_db")]
     lines = []
     try:
-        cursor = db.eventos.find({}, {
-            "_id": 1, "id_sensor": 1, "tipo_evento": 1,
-            "severidad": 1, "fecha_evento": 1, "contexto.id_ubicacion": 1
-        }).limit(limite)
+        cursor = db[coleccion].find({}, proyeccion).limit(limite)
         for doc in cursor:
             doc["_id"] = str(doc["_id"])
-            if "fecha_evento" in doc and hasattr(doc["fecha_evento"], "isoformat"):
-                doc["fecha_evento"] = doc["fecha_evento"].isoformat()
-            lines.append(json.dumps(doc, ensure_ascii=False))
+            for k, v in list(doc.items()):
+                if hasattr(v, "isoformat"):
+                    doc[k] = v.isoformat()
+            lines.append(json.dumps(doc, default=str, ensure_ascii=False))
     finally:
         client.close()
     return ("\n".join(lines) + ("\n" if lines else "")).encode("utf-8")
@@ -114,8 +112,9 @@ def exportar_mongo_eventos_jsonl(limite: int) -> bytes:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Ingesta histórica de SmartCity hacia Hadoop HDFS")
-    parser.add_argument("--limite-pg", type=int, default=200000, help="Máximo de mediciones a exportar de PostgreSQL")
-    parser.add_argument("--limite-mongo", type=int, default=50000, help="Máximo de eventos a exportar de MongoDB")
+    parser.add_argument("--limite-pg", type=int, default=300000, help="Máximo de mediciones a exportar de PostgreSQL")
+    parser.add_argument("--limite-mongo", type=int, default=50000, help="Máximo de eventos/incidentes a exportar de MongoDB")
+    parser.add_argument("--limite-lecturas-mongo", type=int, default=500000, help="Máximo de lecturas IoT a exportar de MongoDB")
     args = parser.parse_args()
 
     print(f"Creando estructura en HDFS ({HDFS_BASE})...", flush=True)
@@ -137,14 +136,20 @@ def main() -> int:
     except Exception as exc:
         print(f"  [Aviso] No se pudo exportar desde PostgreSQL: {exc}", flush=True)
 
-    try:
-        print(f"Exportando hasta {args.limite_mongo} eventos desde MongoDB...", flush=True)
-        mg_bytes = exportar_mongo_eventos_jsonl(args.limite_mongo)
-        if mg_bytes:
-            webhdfs_put_bytes(f"{HDFS_BASE}/eventos_historicos.jsonl", mg_bytes)
-            print(f"  -> Subido eventos_historicos.jsonl ({len(mg_bytes):,} bytes)", flush=True)
-    except Exception as exc:
-        print(f"  [Aviso] No se pudo exportar desde MongoDB: {exc}", flush=True)
+    mongo_exports = [
+        ("lecturas", {"_id": 1, "id_sensor": 1, "tipo": 1, "fecha_medicion": 1, "calidad": 1, "contexto": 1, "mediciones": 1}, args.limite_lecturas_mongo, "lecturas_mongo.jsonl"),
+        ("eventos", {"_id": 1, "id_sensor": 1, "tipo_evento": 1, "severidad": 1, "fecha_evento": 1, "contexto.id_ubicacion": 1}, args.limite_mongo, "eventos_historicos.jsonl"),
+        ("incidentes", {"_id": 1, "categoria": 1, "estado": 1, "fecha_inicio": 1, "contexto.id_ubicacion": 1}, args.limite_mongo, "incidentes_historicos.jsonl"),
+    ]
+    for col_name, proj, lim, out_name in mongo_exports:
+        try:
+            print(f"Exportando hasta {lim} docs de MongoDB.{col_name}...", flush=True)
+            mg_bytes = exportar_mongo_coleccion_jsonl(col_name, proj, lim)
+            if mg_bytes:
+                webhdfs_put_bytes(f"{HDFS_BASE}/{out_name}", mg_bytes)
+                print(f"  -> Subido {out_name} ({len(mg_bytes):,} bytes)", flush=True)
+        except Exception as exc:
+            print(f"  [Aviso] No se pudo exportar MongoDB.{col_name}: {exc}", flush=True)
 
     print("\nContenido actual en HDFS /historico_smartcity/crudo:", flush=True)
     for item in webhdfs_list(HDFS_BASE):
