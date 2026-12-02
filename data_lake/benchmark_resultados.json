@@ -1,0 +1,8 @@
+{
+  "spark_registros_procesados": 1300742,
+  "spark_tiempo_total_ms": 24835.47,
+  "spark_master": "local[*]",
+  "pg_registros_medidos": 1172344,
+  "pg_tiempo_agregacion_ms": 797.57,
+  "fecha_ejecucion": "2026-12-02 01:30:05"
+}

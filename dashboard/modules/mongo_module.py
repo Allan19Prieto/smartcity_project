@@ -75,41 +75,50 @@ def render():
 
         if "Creación" in crud_op:
             st.markdown("##### Inserción de Documento (`insertOne`)")
+            if "crud_ins_id" not in st.session_state:
+                st.session_state["crud_ins_id"] = "demo-custom-1"
             col_i1, col_i2 = st.columns(2)
             with col_i1:
-                ins_id = st.text_input("Identificador Único (_id):", value=f"demo-{int(datetime.now().timestamp())}")
-                ins_proyecto = st.text_input("Atributo 'proyecto':", value="smartcity-sprint2")
+                ins_id = st.text_input("Identificador Único (_id):", key="crud_ins_id")
+                ins_proyecto = st.text_input("Atributo 'proyecto':", value="smartcity-sprint2", key="crud_ins_proj")
             with col_i2:
-                ins_valor = st.number_input("Atributo 'valor':", value=42)
-                ins_activo = st.checkbox("Atributo 'activo':", value=True)
+                ins_valor = st.number_input("Atributo 'valor':", value=42, key="crud_ins_val")
+                ins_activo = st.checkbox("Atributo 'activo':", value=True, key="crud_ins_act")
 
             if st.button("Ejecutar Inserción"):
-                if mongo_ok:
+                if not ins_id.strip():
+                    st.warning("Ingresa un identificador único (_id) válido.")
+                elif mongo_ok:
                     try:
                         from pymongo import MongoClient
                         client = MongoClient(MONGO_URI, serverSelectionTimeoutMS=2000)
                         db = client[MONGO_DB]
-                        db.crud_demo.insert_one({"_id": ins_id, "proyecto": ins_proyecto, "valor": ins_valor, "activo": ins_activo, "fecha": datetime.now()})
+                        db.crud_demo.insert_one({"_id": ins_id.strip(), "proyecto": ins_proyecto, "valor": ins_valor, "activo": ins_activo, "fecha": datetime.now()})
                         client.close()
-                        st.success(f"Documento '{ins_id}' insertado correctamente en la colección 'crud_demo'.")
+                        st.success(f"Documento '{ins_id.strip()}' insertado correctamente en la colección 'crud_demo'.")
                     except Exception as e:
                         st.error(f"Fallo en la operación de inserción: {e}")
                 else:
-                    st.success(f"Operación simulada: Documento '{ins_id}' registrado en memoria.")
+                    st.success(f"Operación simulada: Documento '{ins_id.strip()}' registrado en memoria.")
 
         elif "Lectura" in crud_op:
-            st.markdown("##### Consulta de Documentos (`find`)")
+            st.markdown("##### Consulta de Documentos (`find` / `findOne`)")
+            buscar_id = st.text_input("Filtrar por _id exacto (opcional, dejar vacío para listar todos):", value="", key="crud_find_id")
             if st.button("Consultar Registros en crud_demo"):
                 if mongo_ok:
                     try:
                         from pymongo import MongoClient
                         client = MongoClient(MONGO_URI, serverSelectionTimeoutMS=2000)
                         db = client[MONGO_DB]
-                        docs = list(db.crud_demo.find({}).limit(20))
+                        filtro = {"_id": buscar_id.strip()} if buscar_id.strip() else {}
+                        docs = list(db.crud_demo.find(filtro).limit(20))
                         client.close()
-                        for d in docs:
-                            d["_id"] = str(d.get("_id", ""))
-                        st.dataframe(pd.DataFrame(docs), use_container_width=True)
+                        if docs:
+                            for d in docs:
+                                d["_id"] = str(d.get("_id", ""))
+                            st.dataframe(pd.DataFrame(docs), use_container_width=True)
+                        else:
+                            st.warning("No se encontraron documentos con ese criterio en 'crud_demo'.")
                     except Exception as e:
                         st.error(f"Fallo en la consulta: {e}")
                 else:

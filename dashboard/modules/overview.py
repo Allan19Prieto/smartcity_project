@@ -106,11 +106,26 @@ def render():
     st.divider()
 
     # 2.5 MAPA ESPACIAL DE GEOLOCALIZACIÓN
-    st.subheader("Mapa Espacial de Zonas Monitoreadas")
+    st.subheader("Mapa Espacial de Zonas Monitoreadas (Gran Área Metropolitana)")
     df_geo, geo_live = get_spatial_locations()
     origen_geo = "PostgreSQL 15 (tabla ubicaciones)" if geo_live else "Coordenadas de referencia (ubicaciones)"
-    st.caption(f"Origen de datos: `{origen_geo}`")
-    st.map(df_geo, latitude="lat", longitude="lon", size="sensores", use_container_width=True)
+    st.caption(f"Origen de datos: `{origen_geo}` — Haz clic o pasa el cursor sobre cada zona para ver su distrito y cantidad de sensores.")
+    import plotly.express as px
+    fig_map = px.scatter_map(
+        df_geo,
+        lat="lat",
+        lon="lon",
+        size="sensores",
+        color="distrito",
+        hover_name="zona",
+        hover_data={"distrito": True, "sensores": True, "lat": ":.4f", "lon": ":.4f"},
+        zoom=10.5,
+        center={"lat": 9.94, "lon": -84.08},
+        map_style="open-street-map",
+        height=440,
+    )
+    fig_map.update_layout(margin={"r": 0, "t": 0, "l": 0, "b": 0})
+    st.plotly_chart(fig_map, use_container_width=True)
 
     st.divider()
 

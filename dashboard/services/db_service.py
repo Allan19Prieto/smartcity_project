@@ -236,25 +236,39 @@ def get_spark_analytics(simulate_live=False):
     msg = f"Se leyeron {parquets_found}/10 archivos Parquet reales desde /data_lake/analitica_spark/" if parquets_found > 0 else "Modo de contingencia"
     return analytics, is_live, msg
 
+def _list_hdfs_recursive(subpath: str, depth: int = 0, max_depth: int = 3) -> list:
+    items = []
+    if depth > max_depth:
+        return items
+    r = requests.get(f"{HDFS_URL}{subpath}?op=LISTSTATUS", timeout=2)
+    if r.status_code != 200:
+        return items
+    for f in r.json().get("FileStatuses", {}).get("FileStatus", []):
+        full_path = f"{subpath.rstrip('/')}/{f.get('pathSuffix')}"
+        if f.get("type") == "DIRECTORY":
+            items.extend(_list_hdfs_recursive(full_path, depth + 1, max_depth))
+        else:
+            size_bytes = int(f.get("length", 0))
+            if size_bytes == 0 and f.get("pathSuffix") == "_SUCCESS":
+                continue
+            items.append({
+                "path": full_path,
+                "owner": f.get("owner", "hadoop"),
+                "size": f"{round(size_bytes / (1024*1024), 2)} MB" if size_bytes >= 10240 else f"{size_bytes} B",
+                "replication": f.get("replication", 3),
+                "modified": time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(f.get('modificationTime', 0)/1000))
+            })
+    return items
+
+
 def get_hdfs_files():
-    """Retorna el árbol de archivos del Data Lake HDFS."""
+    """Retorna el árbol real de archivos del Data Lake HDFS."""
     hd_ok, _ = check_hdfs_connection()
     if hd_ok:
         try:
-            r = requests.get(f"{HDFS_URL}/historico_smartcity?op=LISTSTATUS", timeout=2)
-            if r.status_code == 200:
-                files = r.json().get("FileStatuses", {}).get("FileStatus", [])
-                items = []
-                for f in files:
-                    items.append({
-                        "path": f"/historico_smartcity/{f.get('pathSuffix')}",
-                        "owner": f.get("owner", "hadoop"),
-                        "size": f"{round(f.get('length', 0) / (1024*1024), 2)} MB",
-                        "replication": f.get("replication", 3),
-                        "modified": time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(f.get('modificationTime', 0)/1000))
-                    })
-                if items:
-                    return pd.DataFrame(items), True
+            items = _list_hdfs_recursive("/historico_smartcity")
+            if items:
+                return pd.DataFrame(items), True
         except Exception:
             pass
     return pd.DataFrame(get_mock_hdfs_tree()), False

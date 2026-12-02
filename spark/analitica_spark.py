@@ -16,7 +16,7 @@ from pyspark.sql import functions as F
 
 ROOT = Path(__file__).resolve().parents[1]
 HDFS_NN = os.getenv("HDFS_NAMENODE", "hdfs://namenode:9000")
-SPARK_MASTER = os.getenv("SPARK_MASTER", "spark://spark-master:7077")
+SPARK_MASTER = os.getenv("SPARK_MASTER", "local[*]")
 OUT_LOCAL = ROOT / "data_lake" / "analitica_spark"
 
 
@@ -170,10 +170,13 @@ def main() -> int:
     )
     guardar_resultado(q6, "q6_vehiculos_tipo")
 
-    # 7. Incidentes viales y criticidad por zona
+    # 7. Incidentes viales y criticidad por zona (enriqueciendo nombres de zona desde Spark depurado)
+    df_zonas = df.select("id_ubicacion", "nombre_zona").distinct()
     q7 = (
         df_incidentes
-        .withColumn("zona", F.concat(F.lit("Zona "), F.lpad(F.col("contexto.id_ubicacion").cast("string"), 2, "0")))
+        .withColumn("id_ubicacion", F.col("contexto.id_ubicacion").cast("long"))
+        .join(df_zonas, on="id_ubicacion", how="left")
+        .withColumn("zona", F.coalesce(F.col("nombre_zona"), F.concat(F.lit("Zona "), F.lpad(F.col("id_ubicacion").cast("string"), 2, "0"))))
         .groupBy("zona")
         .agg(F.count("*").alias("accidentes_anuales"))
         .withColumn("tasa_por_km", F.round(F.col("accidentes_anuales") / F.lit(10.0), 1))
@@ -249,10 +252,45 @@ def main() -> int:
     guardar_resultado(q10, "q10_plazas_libres")
 
     duracion_ms = round((time.time() - t_inicio) * 1000, 2)
+
+    # Medición comparativa real equivalente en PostgreSQL (agregación por zona y variable)
+    pg_tiempo_ms = None
+    pg_filas = None
+    try:
+        import psycopg2
+        conn_pg = psycopg2.connect(
+            host=os.getenv("PGHOST", "postgres"),
+            port=int(os.getenv("PGPORT", "5432")),
+            dbname=os.getenv("PGDATABASE", "smartcity_db"),
+            user=os.getenv("PGUSER", "admin"),
+            password=os.getenv("PGPASSWORD", "password123"),
+            connect_timeout=5,
+        )
+        t_pg0 = time.time()
+        with conn_pg.cursor() as cur:
+            cur.execute("""
+                SELECT u.nombre_zona, v.codigo_variable, COUNT(*), AVG(m.valor)
+                FROM mediciones_limpias m
+                JOIN lecturas_limpias l ON l.id_lectura = m.id_lectura
+                JOIN sensores s ON s.id_sensor = l.id_sensor
+                JOIN ubicaciones u ON u.id_ubicacion = s.id_ubicacion
+                JOIN variables_medicion v ON v.id_variable = m.id_variable
+                GROUP BY u.nombre_zona, v.codigo_variable;
+            """)
+            cur.fetchall()
+            cur.execute("SELECT COUNT(*) FROM mediciones_limpias;")
+            pg_filas = int(cur.fetchone()[0])
+        pg_tiempo_ms = round((time.time() - t_pg0) * 1000, 2)
+        conn_pg.close()
+    except Exception as exc:
+        print(f"[Aviso] No se pudo medir benchmark en PostgreSQL: {exc}", flush=True)
+
     resumen_bench = {
         "spark_registros_procesados": total_filas,
         "spark_tiempo_total_ms": duracion_ms,
         "spark_master": spark.sparkContext.master,
+        "pg_registros_medidos": pg_filas,
+        "pg_tiempo_agregacion_ms": pg_tiempo_ms,
         "fecha_ejecucion": time.strftime("%Y-%m-%d %H:%M:%S"),
     }
     (ROOT / "data_lake" / "benchmark_resultados.json").write_text(

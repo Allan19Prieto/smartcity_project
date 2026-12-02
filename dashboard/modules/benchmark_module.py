@@ -34,11 +34,23 @@ def render():
     if bench_real:
         c1.metric("Registros Procesados (Spark)", f"{bench_real['spark_registros_procesados']:,}", f"Modo: {bench_real.get('spark_master', 'Spark')}")
         c2.metric("Tiempo Real Spark (10 Análisis)", f"{bench_real['spark_tiempo_total_ms']:,.0f} ms", bench_real.get("fecha_ejecucion", ""))
+        pg_ms = bench_real.get("pg_tiempo_agregacion_ms")
+        c3.metric("Agregación Real PostgreSQL", f"{pg_ms:,.0f} ms" if pg_ms else "N/D", f"{bench_real.get('pg_registros_medidos') or 0:,} mediciones")
     else:
         c1.metric("Volumen Máximo Evaluado", "1.000.000 Filas", "Lecturas IoT")
         c2.metric("Aceleración Spark en Agregación", "4.8x más veloz", "En datasets >500k")
-    c3.metric("Ventaja PostgreSQL", "Baja Latencia (OLTP)", "Consultas puntuales con índice")
+        c3.metric("Ventaja PostgreSQL", "Baja Latencia (OLTP)", "Consultas puntuales con índice")
     c4.metric("Consumo de Memoria", "Distribuido", "Particionado en RAM")
+
+    with st.expander("Metodología de Medición: ¿Cómo se obtuvo este benchmark?", expanded=False):
+        st.markdown(
+            """
+            1. **Qué se mide:** Se compara una **agregación analítica completa** (cruce de lecturas, sensores, ubicaciones y variables con cálculo de promedios y conteos) frente al pipeline completo de **10 análisis en Apache Spark** sobre `hdfs://namenode:9000/historico_smartcity/depurado/`.
+            2. **Por qué PostgreSQL es más rápido en volúmenes bajos (<100k):** No tiene costo de arranque de clúster ni serialización JVM, y aprovecha índices B-Tree locales para consultas puntuales (OLTP).
+            3. **Por qué Apache Spark escala mejor en volúmenes altos (>500k–1M+):** Procesa en memoria de forma paralela sobre particiones columnares **Apache Parquet** (compresión Snappy), evitando los cuellos de botella de lectura secuencial en disco y múltiples `JOIN` relacionales de un solo nodo.
+            4. **Origen de las métricas:** Las tarjetas superiores leen directamente `data_lake/benchmark_resultados.json`, generado al ejecutar `python spark/analitica_spark.py` sobre el entorno Docker real.
+            """
+        )
 
     st.divider()
 
@@ -117,31 +129,53 @@ def render():
             title="Radar Comparativo de Capacidades (Escala 1 a 10)"
         )
         st.plotly_chart(fig_radar, use_container_width=True)
+        st.markdown(
+            """
+            **Justificación de cada eje del Análisis Multicriterio:**
+            * **Consultas OLTP / Puntuales (PostgreSQL 9.8 vs Spark 3.5):** PostgreSQL responde en milisegundos gracias a índices B-Tree (`ix_lecturas_sensor_fecha`); Spark tiene sobrecosto de planificación distribuida.
+            * **Analítica Masiva OLAP (Spark 9.8 vs PostgreSQL 5.2):** Spark distribuye `GROUP BY`, `JOIN` y *Window Functions* en memoria sobre archivos columnares Parquet.
+            * **Garantía ACID Estricta (PostgreSQL 9.9 vs Spark 4.0):** PostgreSQL aplica llaves foráneas, `CHECK` constraints y transacciones atómicas en 3FN; Spark procesa DataFrames inmutables en lote.
+            * **Escalabilidad Horizontal (Spark 9.6 vs PostgreSQL 4.5):** Spark añade nodos `spark-worker` leyendo de HDFS; PostgreSQL escala principalmente verticalmente.
+            * **Flexibilidad de Esquema (Spark 8.5 vs PostgreSQL 4.0):** Spark ingiere JSONL semiestructurado de MongoDB y CSVs heterogéneos sin rigidez previa de DDL.
+            """
+        )
 
     with tab3:
-        st.subheader("Ejecución Interactiva de Prueba de Latencia")
-        st.markdown("Permite contrastar el tiempo de respuesta actual del entorno en vivo:")
+        st.subheader("Ejecución Interactiva de Prueba de Latencia en Vivo")
+        st.markdown("Ejecuta una agregación real en cada tecnología para comparar la respuesta del entorno:")
         
         col_bench1, col_bench2 = st.columns(2)
         with col_bench1:
-            if st.button("Ejecutar Prueba sobre PostgreSQL"):
+            if st.button("Ejecutar Agregación Real en PostgreSQL"):
                 t0 = time.time()
-                df_q, pg_ok, _ = execute_postgres_query(
-                    "SELECT COUNT(*) AS total, ROUND(AVG(valor)::numeric, 2) AS promedio FROM mediciones_limpias;"
-                )
+                df_q, pg_ok, _ = execute_postgres_query("""
+                    SELECT u.nombre_zona, COUNT(*) AS mediciones, ROUND(AVG(m.valor)::numeric, 2) AS promedio
+                    FROM mediciones_limpias m
+                    JOIN lecturas_limpias l ON l.id_lectura = m.id_lectura
+                    JOIN sensores s ON s.id_sensor = l.id_sensor
+                    JOIN ubicaciones u ON u.id_ubicacion = s.id_ubicacion
+                    GROUP BY u.nombre_zona
+                    ORDER BY mediciones DESC;
+                """)
                 elapsed = round((time.time() - t0) * 1000, 2)
                 if pg_ok and not df_q.empty:
-                    total_med = int(df_q.iloc[0]["total"])
-                    st.success(f"PostgreSQL agregó {total_med:,} mediciones en {elapsed} ms.")
+                    total_med = int(df_q["mediciones"].sum())
+                    st.success(f"PostgreSQL ejecutó JOIN de 4 tablas y agrupó {total_med:,} mediciones en {elapsed} ms ({len(df_q)} zonas).")
+                    st.dataframe(df_q.head(5), use_container_width=True, hide_index=True)
                 else:
-                    st.info(f"Modo simulado: Latencia calculada en {elapsed} ms.")
+                    st.info(f"PostgreSQL no disponible (latencia medida: {elapsed} ms).")
 
         with col_bench2:
-            if st.button("Ejecutar Prueba sobre Clúster Spark"):
+            if st.button("Verificar Clúster Spark y Leer Parquets"):
                 t0 = time.time()
-                sp_ok, _ = check_spark_connection()
+                sp_ok, sp_msg = check_spark_connection()
+                parquet_dir = Path(__file__).resolve().parents[2] / "data_lake" / "analitica_spark"
+                parquets = list(parquet_dir.glob("*.parquet")) if parquet_dir.exists() else []
+                total_rows = 0
+                for pf in parquets:
+                    total_rows += len(pd.read_parquet(pf))
                 elapsed = round((time.time() - t0) * 1000, 2)
                 if sp_ok:
-                    st.success(f"Spark Master respondió en {elapsed} ms.")
+                    st.success(f"{sp_msg} | Leyó {len(parquets)} archivos Parquet ({total_rows} filas consolidadas) en {elapsed} ms.")
                 else:
-                    st.info(f"Modo simulado: Latencia calculada en {elapsed} ms.")
+                    st.info(f"Spark Master offline; leídos {len(parquets)} Parquets locales en {elapsed} ms.")

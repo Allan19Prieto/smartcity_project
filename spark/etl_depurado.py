@@ -14,7 +14,7 @@ from pyspark.sql.types import DoubleType
 
 ROOT = Path(__file__).resolve().parents[1]
 HDFS_NN = os.getenv("HDFS_NAMENODE", "hdfs://namenode:9000")
-SPARK_MASTER = os.getenv("SPARK_MASTER", "spark://spark-master:7077")
+SPARK_MASTER = os.getenv("SPARK_MASTER", "local[*]")
 
 
 def crear_spark_session(app_name: str) -> SparkSession:
@@ -85,6 +85,34 @@ def main() -> int:
 
     try:
         df_mg = spark.read.json(crudo_mg)
+        # Enriquecer nombres reales de zona desde PostgreSQL si está disponible
+        zonas_map = {}
+        try:
+            import psycopg2
+            conn_pg = psycopg2.connect(
+                host=os.getenv("PGHOST", "postgres"),
+                port=int(os.getenv("PGPORT", "5432")),
+                dbname=os.getenv("PGDATABASE", "smartcity_db"),
+                user=os.getenv("PGUSER", "admin"),
+                password=os.getenv("PGPASSWORD", "password123"),
+                connect_timeout=3,
+            )
+            with conn_pg.cursor() as cur:
+                cur.execute("SELECT id_ubicacion, nombre_zona FROM ubicaciones;")
+                zonas_map = {int(r[0]): str(r[1]) for r in cur.fetchall()}
+            conn_pg.close()
+        except Exception:
+            pass
+
+        if zonas_map:
+            map_expr = F.create_map([item for k, v in zonas_map.items() for item in (F.lit(k), F.lit(v))])
+            zona_col = F.coalesce(
+                map_expr[F.col("contexto.id_ubicacion").cast("int")],
+                F.concat(F.lit("Zona "), F.lpad(F.col("contexto.id_ubicacion").cast("string"), 2, "0")),
+            )
+        else:
+            zona_col = F.concat(F.lit("Zona "), F.lpad(F.col("contexto.id_ubicacion").cast("string"), 2, "0"))
+
         df_mg_clean = (
             df_mg
             .withColumn("med", F.explode("mediciones"))
@@ -103,7 +131,7 @@ def main() -> int:
                 F.concat(F.lit("S-"), F.lpad(F.col("id_sensor").cast("string"), 4, "0")).alias("codigo_sensor"),
                 F.col("tipo").cast("string").alias("tipo_sensor"),
                 F.col("contexto.id_ubicacion").cast("long").alias("id_ubicacion"),
-                F.concat(F.lit("Zona "), F.lpad(F.col("contexto.id_ubicacion").cast("string"), 2, "0")).alias("nombre_zona"),
+                zona_col.alias("nombre_zona"),
                 F.col("fecha_ts").alias("fecha_medicion"),
                 F.hour("fecha_ts").alias("hora"),
                 F.month("fecha_ts").alias("mes"),
